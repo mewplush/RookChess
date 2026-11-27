@@ -1,0 +1,277 @@
+use crate::eval::{evaluate, MATE};
+use crate::values::VALUES;
+use chess::*;
+use std::time::{Duration, Instant};
+
+const INF: i32 = 1_000_000;
+const MAX_PLY: usize = 128;
+const TT_BITS: usize = 20;
+const ASPIRATION: i32 = 35;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Bound { Exact, Lower, Upper }
+
+#[derive(Clone, Copy)]
+struct Tt { key: u64, depth: i8, score: i32, bound: Bound, mv: Option<ChessMove> }
+
+struct Timeout;
+type R = Result<i32, Timeout>;
+
+#[derive(Clone, Copy)]
+pub struct Pos { pub b: Board, pub hm: u32 }
+
+fn is_capture(b: &Board, m: ChessMove) -> bool {
+    b.piece_on(m.get_dest()).is_some()
+        || (b.piece_on(m.get_source()) == Some(Piece::Pawn)
+            && m.get_source().get_file() != m.get_dest().get_file())
+}
+
+impl Pos {
+    fn child(&self, m: ChessMove) -> Pos {
+        let reset = self.b.piece_on(m.get_source()) == Some(Piece::Pawn) || is_capture(&self.b, m);
+        Pos { b: self.b.make_move_new(m), hm: if reset { 0 } else { self.hm + 1 } }
+    }
+}
+
+fn insufficient(b: &Board) -> bool {
+    if (*b.pieces(Piece::Pawn) | *b.pieces(Piece::Rook) | *b.pieces(Piece::Queen)) != EMPTY { return false; }
+    let bi = *b.pieces(Piece::Bishop);
+    let n = b.pieces(Piece::Knight).popcnt();
+    if n + bi.popcnt() <= 1 { return true; }
+    if n == 0 {
+        let dark = bi.0 & 0xAA55_AA55_AA55_AA55;
+        return dark == 0 || dark == bi.0;
+    }
+    false
+}
+
+fn to_tt(s: i32, ply: usize) -> i32 {
+    if s > MATE - MAX_PLY as i32 { s + ply as i32 } else if s < -MATE + MAX_PLY as i32 { s - ply as i32 } else { s }
+}
+fn from_tt(s: i32, ply: usize) -> i32 {
+    if s > MATE - MAX_PLY as i32 { s - ply as i32 } else if s < -MATE + MAX_PLY as i32 { s + ply as i32 } else { s }
+}
+
+pub struct Searcher {
+    tt: Vec<Option<Tt>>,
+    killers: [[Option<ChessMove>; 2]; MAX_PLY],
+    history: Vec<i32>,
+    hist: Vec<u64>,
+    pub nodes: u64,
+    pub completed_depth: i32,
+    deadline: Option<Instant>,
+    iter_move: Option<ChessMove>,
+}
+
+impl Searcher {
+    pub fn new() -> Self {
+        Searcher {
+            tt: vec![None; 1 << TT_BITS],
+            killers: [[None; 2]; MAX_PLY],
+            history: vec![0; 2 * 64 * 64],
+            hist: Vec::new(),
+            nodes: 0,
+            completed_depth: 0,
+            deadline: None,
+            iter_move: None,
+        }
+    }
+
+    fn key(p: &Pos) -> u64 {
+        p.b.get_hash() ^ (p.hm.min(150) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+    }
+    fn probe(&self, k: u64) -> Option<Tt> {
+        self.tt[(k as usize) & ((1 << TT_BITS) - 1)].filter(|e| e.key == k)
+    }
+    fn store(&mut self, k: u64, depth: i32, score: i32, bound: Bound, mv: Option<ChessMove>, ply: usize) {
+        let slot = (k as usize) & ((1 << TT_BITS) - 1);
+        if let Some(o) = self.tt[slot] {
+            if o.key == k && o.depth as i32 > depth && (o.bound == Bound::Exact || bound != Bound::Exact) { return; }
+        }
+        self.tt[slot] = Some(Tt { key: k, depth: depth as i8, score: to_tt(score, ply), bound, mv });
+    }
+    fn check_time(&self) -> Result<(), Timeout> {
+        match self.deadline { Some(d) if Instant::now() >= d => Err(Timeout), _ => Ok(()) }
+    }
+    fn visit(&mut self) -> Result<(), Timeout> {
+        self.nodes += 1;
+        if self.nodes & 1023 == 0 { self.check_time()?; }
+        Ok(())
+    }
+    fn drawn(&self, p: &Pos) -> bool {
+        if p.hm >= 100 || insufficient(&p.b) { return true; }
+        let h = p.b.get_hash();
+        let n = self.hist.len() as i64;
+        let lo = (n - 1 - p.hm as i64).max(0);
+        let (mut i, mut cnt) = (n - 3, 1);
+        while i >= lo {
+            if self.hist[i as usize] == h { cnt += 1; if cnt >= 3 { return true; } }
+            i -= 2;
+        }
+        false
+    }
+
+    fn hidx(c: Color, m: ChessMove) -> usize {
+        c.to_index() * 4096 + m.get_source().to_index() * 64 + m.get_dest().to_index()
+    }
+    fn score_move(&self, p: &Pos, m: ChessMove, tt: Option<ChessMove>, ply: usize) -> i32 {
+        if Some(m) == tt { return 2_000_000; }
+        let mut s = 0;
+        if let Some(pr) = m.get_promotion() { s += 1_000_000 + VALUES[pr.to_index()]; }
+        if is_capture(&p.b, m) {
+            let v = p.b.piece_on(m.get_dest()).map_or(VALUES[0], |x| VALUES[x.to_index()]);
+            let a = p.b.piece_on(m.get_source()).map_or(VALUES[0], |x| VALUES[x.to_index()]);
+            return s + 800_000 + 10 * v - a;
+        }
+        if ply < MAX_PLY {
+            if Some(m) == self.killers[ply][0] { return s + 700_000; }
+            if Some(m) == self.killers[ply][1] { return s + 690_000; }
+        }
+        s + self.history[Self::hidx(p.b.side_to_move(), m)]
+    }
+    fn order(&self, p: &Pos, caps_only: bool, tt: Option<ChessMove>, ply: usize) -> Vec<ChessMove> {
+        let mut v: Vec<(i32, ChessMove)> = MoveGen::new_legal(&p.b)
+            .filter(|m| !caps_only || is_capture(&p.b, *m) || m.get_promotion().is_some())
+            .map(|m| (self.score_move(p, m, tt, ply), m))
+            .collect();
+        v.sort_by(|a, b| b.0.cmp(&a.0));
+        v.into_iter().map(|x| x.1).collect()
+    }
+    fn record_cutoff(&mut self, p: &Pos, m: ChessMove, depth: i32, ply: usize) {
+        if is_capture(&p.b, m) || m.get_promotion().is_some() { return; }
+        if ply < MAX_PLY && Some(m) != self.killers[ply][0] {
+            self.killers[ply][1] = self.killers[ply][0];
+            self.killers[ply][0] = Some(m);
+        }
+        let h = &mut self.history[Self::hidx(p.b.side_to_move(), m)];
+        *h = (*h + depth * depth).min(1_000_000);
+    }
+
+    fn quiesce(&mut self, p: &Pos, mut alpha: i32, beta: i32, ply: usize) -> R {
+        self.visit()?;
+        if ply >= MAX_PLY - 1 { return Ok(evaluate(&p.b, p.hm)); }
+        let in_check = *p.b.checkers() != EMPTY;
+        let moves;
+        if in_check {
+            moves = self.order(p, false, None, ply);
+            if moves.is_empty() { return Ok(-MATE + ply as i32); }
+            if self.drawn(p) { return Ok(0); }
+        } else {
+            if self.drawn(p) { return Ok(0); }
+            let stand = evaluate(&p.b, p.hm);
+            if stand >= beta { return Ok(stand); }
+            alpha = alpha.max(stand);
+            moves = self.order(p, true, None, ply);
+        }
+        for m in moves {
+            let c = p.child(m);
+            self.hist.push(c.b.get_hash());
+            let r = self.quiesce(&c, -beta, -alpha, ply + 1);
+            self.hist.pop();
+            let s = -r?;
+            if s >= beta { return Ok(s); }
+            alpha = alpha.max(s);
+        }
+        Ok(alpha)
+    }
+
+    fn negamax(&mut self, p: &Pos, depth: i32, mut alpha: i32, beta: i32, ply: usize) -> R {
+        self.visit()?;
+        if ply >= MAX_PLY - 1 { return Ok(evaluate(&p.b, p.hm)); }
+        if depth <= 0 { return self.quiesce(p, alpha, beta, ply); }
+
+        let in_check = *p.b.checkers() != EMPTY;
+        if ply > 0 && !in_check && self.drawn(p) { return Ok(0); }
+
+        let (a0, b0) = (alpha, beta);
+        let key = Self::key(p);
+        let ent = self.probe(key);
+        let tt_mv = ent.and_then(|e| e.mv);
+        if ply > 0 {
+            if let Some(e) = ent {
+                if e.depth as i32 >= depth {
+                    let s = from_tt(e.score, ply);
+                    match e.bound {
+                        Bound::Exact => return Ok(s),
+                        Bound::Lower if s >= beta => return Ok(s),
+                        Bound::Upper if s <= alpha => return Ok(s),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        let moves = self.order(p, false, tt_mv, ply);
+        if moves.is_empty() { return Ok(if in_check { -MATE + ply as i32 } else { 0 }); }
+        if ply > 0 && in_check && self.drawn(p) { return Ok(0); }
+
+        let (mut best, mut best_mv) = (-INF, None);
+        for (i, &m) in moves.iter().enumerate() {
+            if ply == 0 { self.check_time()?; }
+            let c = p.child(m);
+            self.hist.push(c.b.get_hash());
+            let r = if i == 0 {
+                self.negamax(&c, depth - 1, -beta, -alpha, ply + 1)
+            } else {
+                match self.negamax(&c, depth - 1, -alpha - 1, -alpha, ply + 1) {
+                    Ok(s) if -s > alpha && -s < beta => self.negamax(&c, depth - 1, -beta, -alpha, ply + 1),
+                    o => o,
+                }
+            };
+            self.hist.pop();
+            let s = -r?;
+            if s > best { best = s; best_mv = Some(m); if ply == 0 { self.iter_move = Some(m); } }
+            if s > alpha { alpha = s; }
+            if alpha >= beta { self.record_cutoff(p, m, depth, ply); break; }
+        }
+        let bound = if best <= a0 { Bound::Upper } else if best >= b0 { Bound::Lower } else { Bound::Exact };
+        self.store(key, depth, best, bound, best_mv, ply);
+        Ok(best)
+    }
+
+    /// Returns (score from side-to-move's view, best move).
+    /// `game_hist` = zobrist hashes of previous game positions (may be empty).
+    pub fn search(&mut self, b: Board, hm: u32, game_hist: &[u64], max_depth: i32,
+                  time_limit: Option<Duration>) -> (i32, Option<ChessMove>) {
+        let p = Pos { b, hm };
+        let legal: Vec<ChessMove> = MoveGen::new_legal(&b).collect();
+        if legal.is_empty() { return (if *b.checkers() != EMPTY { -MATE } else { 0 }, None); }
+
+        self.hist = game_hist.to_vec();
+        if self.hist.last() != Some(&b.get_hash()) { self.hist.push(b.get_hash()); }
+        self.nodes = 0;
+        self.completed_depth = 0;
+        self.killers = [[None; 2]; MAX_PLY];
+        self.history.iter_mut().for_each(|x| *x = 0);
+        self.deadline = time_limit.map(|t| Instant::now() + t);
+
+        let mut best_move = Some(legal[0]);
+        let mut best_score = evaluate(&b, hm);
+        let mut prev = best_score;
+
+        for d in 1..=max_depth {
+            if self.check_time().is_err() { break; }
+            let (mut alpha, mut beta) = if d == 1 { (-INF, INF) } else {
+                ((prev - ASPIRATION).max(-INF), (prev + ASPIRATION).min(INF))
+            };
+            self.iter_move = None;
+            let mut res = self.negamax(&p, d, alpha, beta, 0);
+            if let Ok(s) = res {
+                if s <= alpha || s >= beta {
+                    alpha = -INF; beta = INF;
+                    self.iter_move = None;
+                    res = self.negamax(&p, d, alpha, beta, 0);
+                }
+            }
+            match res {
+                Ok(s) => {
+                    if let Some(m) = self.iter_move {
+                        best_score = s; prev = s; best_move = Some(m); self.completed_depth = d;
+                    }
+                }
+                Err(Timeout) => break,
+            }
+        }
+        self.deadline = None;
+        (best_score, best_move)
+    }
+}
