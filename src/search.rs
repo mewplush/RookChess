@@ -1,6 +1,8 @@
 use crate::eval::{evaluate, MATE};
 use crate::values::VALUES;
 use chess::*;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const INF: i32 = 1_000_000;
@@ -27,7 +29,7 @@ fn is_capture(b: &Board, m: ChessMove) -> bool {
 }
 
 impl Pos {
-    fn child(&self, m: ChessMove) -> Pos {
+    pub fn child(&self, m: ChessMove) -> Pos {
         let reset = self.b.piece_on(m.get_source()) == Some(Piece::Pawn) || is_capture(&self.b, m);
         Pos { b: self.b.make_move_new(m), hm: if reset { 0 } else { self.hm + 1 } }
     }
@@ -61,10 +63,13 @@ pub struct Searcher {
     pub completed_depth: i32,
     deadline: Option<Instant>,
     iter_move: Option<ChessMove>,
+    stop: Arc<AtomicBool>,
+    limit: Option<Duration>,
+    start: Option<Instant>,
 }
 
 impl Searcher {
-    pub fn new() -> Self {
+    pub fn new(stop: Arc<AtomicBool>) -> Self {
         Searcher {
             tt: vec![None; 1 << TT_BITS],
             killers: [[None; 2]; MAX_PLY],
@@ -74,6 +79,9 @@ impl Searcher {
             completed_depth: 0,
             deadline: None,
             iter_move: None,
+            stop,
+            limit: None,
+            start: None,
         }
     }
 
@@ -91,7 +99,11 @@ impl Searcher {
         self.tt[slot] = Some(Tt { key: k, depth: depth as i8, score: to_tt(score, ply), bound, mv });
     }
     fn check_time(&self) -> Result<(), Timeout> {
+        if self.stop.load(Ordering::Relaxed) { return Err(Timeout); }
         match self.deadline { Some(d) if Instant::now() >= d => Err(Timeout), _ => Ok(()) }
+    }
+    pub fn clear(&mut self) {
+        self.tt.iter_mut().for_each(|x| *x = None);
     }
     fn visit(&mut self) -> Result<(), Timeout> {
         self.nodes += 1;
@@ -243,6 +255,8 @@ impl Searcher {
         self.killers = [[None; 2]; MAX_PLY];
         self.history.iter_mut().for_each(|x| *x = 0);
         self.deadline = time_limit.map(|t| Instant::now() + t);
+        self.limit = time_limit;
+        self.start = Some(Instant::now());
 
         let mut best_move = Some(legal[0]);
         let mut best_score = evaluate(&b, hm);
@@ -250,6 +264,11 @@ impl Searcher {
 
         for d in 1..=max_depth {
             if self.check_time().is_err() { break; }
+            if d > 1 {
+                if let (Some(l), Some(st)) = (self.limit, self.start) {
+                    if st.elapsed() * 5 > l * 2 { break; } // next depth unlikely to finish
+                }
+            }
             let (mut alpha, mut beta) = if d == 1 { (-INF, INF) } else {
                 ((prev - ASPIRATION).max(-INF), (prev + ASPIRATION).min(INF))
             };
@@ -266,6 +285,9 @@ impl Searcher {
                 Ok(s) => {
                     if let Some(m) = self.iter_move {
                         best_score = s; prev = s; best_move = Some(m); self.completed_depth = d;
+                        let ms = self.start.map_or(1, |t| t.elapsed().as_millis()).max(1);
+                        println!("info depth {} score {} nodes {} nps {} time {} pv {}",
+                                 d, uci_score(s), self.nodes, self.nodes as u128 * 1000 / ms, ms, m);
                     }
                 }
                 Err(Timeout) => break,
@@ -273,5 +295,14 @@ impl Searcher {
         }
         self.deadline = None;
         (best_score, best_move)
+    }
+}
+
+fn uci_score(s: i32) -> String {
+    if s.abs() > MATE - MAX_PLY as i32 {
+        let n = (MATE - s.abs() + 1) / 2;
+        format!("mate {}", if s > 0 { n } else { -n })
+    } else {
+        format!("cp {}", s)
     }
 }
