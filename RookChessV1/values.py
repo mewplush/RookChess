@@ -1,5 +1,15 @@
 import chess
 
+# ---------------------------------------------------------------------------
+# Piece-square tables
+#
+# All tables are written with rank 8 at the top of the list (index 0) and
+# rank 1 at the bottom (index 63).  The evaluator mirrors the square for
+# White, so these scores are from **Black's** point of view *if you read them
+# straight*, and from White's when mirrored.  This is the same convention as
+# the original file — just be consistent.
+# ---------------------------------------------------------------------------
+
 PAWN = [
      0,  0,  0,  0,  0,  0,  0,  0,
     80, 80, 80, 80, 80, 80, 80, 80,
@@ -30,6 +40,28 @@ BISHOP = [
     -10,  5,  0,  0,  0,  0,  5,-10,
     -20,-10,-10,-10,-10,-10,-10,-20,
 ]
+ROOK = [
+     0,  0,  0,  0,  0,  0,  0,  0,
+     5, 10, 10, 10, 10, 10, 10,  5,
+    -5,  0,  0,  0,  0,  0,  0, -5,
+    -5,  0,  0,  0,  0,  0,  0, -5,
+    -5,  0,  0,  0,  0,  0,  0, -5,
+    -5,  0,  0,  0,  0,  0,  0, -5,
+    -5,  0,  0,  0,  0,  0,  0, -5,
+     0,  0,  0,  5,  5,  0,  0,  0,
+]
+QUEEN = [
+    -20,-10,-10, -5, -5,-10,-10,-20,
+    -10,  0,  0,  0,  0,  0,  0,-10,
+    -10,  0,  5,  5,  5,  5,  0,-10,
+     -5,  0,  5,  5,  5,  5,  0, -5,
+      0,  0,  5,  5,  5,  5,  0, -5,
+    -10,  5,  5,  5,  5,  5,  0,-10,
+    -10,  0,  5,  0,  0,  0,  0,-10,
+    -20,-10,-10, -5, -5,-10,-10,-20,
+]
+
+# King has TWO tables: middlegame (shelter) and endgame (activity).
 KING = [
     -30,-40,-40,-50,-50,-40,-40,-30,
     -30,-40,-40,-50,-50,-40,-40,-30,
@@ -40,14 +72,55 @@ KING = [
      20, 20,  0,  0,  0,  0, 20, 20,
      20, 30, 10,  0,  0, 10, 30, 20,
 ]
+KING_EG = [
+    -50,-40,-30,-20,-20,-30,-40,-50,
+    -30,-20,-10,  0,  0,-10,-20,-30,
+    -30,-10, 20, 30, 30, 20,-10,-30,
+    -30,-10, 30, 40, 40, 30,-10,-30,
+    -30,-10, 30, 40, 40, 30,-10,-30,
+    -30,-10, 20, 30, 30, 20,-10,-30,
+    -30,-30,  0,  0,  0,  0,-30,-30,
+    -50,-30,-30,-30,-30,-30,-30,-50,
+]
+
+
 PST = {
-    chess.PAWN: PAWN,
+    chess.PAWN:   PAWN,
     chess.KNIGHT: KNIGHT,
     chess.BISHOP: BISHOP,
-    chess.KING: KING,
+    chess.ROOK:   ROOK,
+    chess.QUEEN:  QUEEN,
+    chess.KING:   KING,     # middlegame only — see KING_EG for endgame
 }
 
+
 VALUES = {
-    chess.PAWN: 100, chess.KNIGHT: 320, chess.BISHOP: 330,
-    chess.ROOK: 500, chess.QUEEN: 900, chess.KING: 0,
+    chess.PAWN:   100,
+    chess.KNIGHT: 320,
+    chess.BISHOP: 330,
+    chess.ROOK:   500,
+    chess.QUEEN:  900,
+    chess.KING:   0,
+}
+
+
+# ---------------------------------------------------------------------------
+# Evaluation tuning constants
+# (kept here so the whole eval can be tuned in one file)
+# ---------------------------------------------------------------------------
+
+PASSED_PAWN_BONUS    = [0, 5, 10, 20, 35, 60, 100, 0]   # indexed by relative rank 0..7
+DOUBLED_PAWN_PENALTY = 10
+ISOLATED_PAWN_PENALTY = 15
+
+BISHOP_PAIR     = 30
+TEMPO           = 10
+ROOK_OPEN_FILE  = 20
+ROOK_SEMI_OPEN  = 10
+
+MOBILITY_WEIGHTS = {
+    chess.KNIGHT: 4,
+    chess.BISHOP: 3,
+    chess.ROOK:   2,
+    chess.QUEEN:  1,
 }

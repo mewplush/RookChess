@@ -1,5 +1,6 @@
 import io
-import sys
+import queue
+import threading
 
 import chess
 import chess.svg
@@ -103,6 +104,26 @@ class App:
         self.delay = 700
         self.mode = 0
 
+        # Engine searches run off the Pygame thread. The worker owns all calls
+        # to choose_move(); the UI thread only receives completed results.
+        self._worker_condition = threading.Condition()
+        self._pending_search = None       # At most one queued (latest) search.
+        self._worker_shutdown = False
+        self._worker_thread = threading.Thread(
+            target=self._engine_worker,
+            name="rookchess-engine",
+            daemon=True,
+        )
+        self._worker_thread.start()
+
+        self._results = queue.Queue()
+        self._next_request_id = 0
+        self._game_version = 0
+        self._thinking_request = None
+        self._ready_bot_move = None
+        self.engine_error = None
+        self.running = True
+
         w = (INNER - 10) // 2
         self.buttons = {
             "pause": pygame.Rect(PX, 452, w, 38),
@@ -151,8 +172,9 @@ class App:
     # ---- game state -------------------------------------------------------
 
     def new_game(self):
+        self._invalidate_engine_work()
         white, black = {
-            0: (BOT("Bot 1"), v2.RookEngine("Bot 2")),
+            0: (BOT("IDontKnowHowToPlayChess"), v2.RookEngine("RookEngine")),
             1: (None, BOT("Bot")),
             2: (BOT("Bot"), None),
         }[self.mode]
@@ -165,6 +187,9 @@ class App:
         self.targets = set()
         self.promotion = None
         self.outcome = None
+        # Start the history graph from the real position evaluation, not 0.
+        # evalbar.evaluate() delegates to the same evaluator used by RookChess.
+        self.evals[0] = self.score_position()
         self.paused = False
         self.flipped = self.mode == 2
         self.last_move_time = pygame.time.get_ticks()
@@ -192,6 +217,7 @@ class App:
         """Take back the last move (or the last full round vs. a bot)."""
         if not self.board.move_stack:
             return
+        self._invalidate_engine_work()
         self.pop_ply()
         if self.mode != 0:
             while self.board.move_stack and not self.human_to_move():
@@ -238,6 +264,7 @@ class App:
     # ---- moves ------------------------------------------------------------
 
     def play(self, move):
+        self._invalidate_engine_work()
         capture = self.board.is_capture(move)
         castle = self.board.is_castling(move)
         self.san.append(self.board.san(move))
@@ -269,8 +296,7 @@ class App:
 
     def handle_event(self, event):
         if event.type == pygame.QUIT:
-            pygame.quit()
-            sys.exit()
+            self.running = False
         elif event.type == pygame.KEYDOWN:
             action = self.keys.get(event.key)
             if action:
@@ -326,12 +352,125 @@ class App:
         target = evalbar.eval_fraction(self.current_eval())
         self.bar_pos += (target - self.bar_pos) * 0.15
 
+    def _invalidate_engine_work(self):
+        """Make results from the previous board position unusable.
+
+        Python cannot safely kill a thread that is already inside choose_move().
+        Instead, the worker is allowed to finish, its result is discarded, and
+        the single pending slot is replaced by the newest requested position.
+        """
+        self._game_version += 1
+        self._thinking_request = None
+        self._ready_bot_move = None
+        self.engine_error = None
+        with self._worker_condition:
+            self._pending_search = None
+            self._worker_condition.notify()
+
+    def _engine_worker(self):
+        """Background worker. It never reads or writes Pygame/UI state."""
+        while True:
+            with self._worker_condition:
+                while self._pending_search is None and not self._worker_shutdown:
+                    self._worker_condition.wait()
+                if self._worker_shutdown:
+                    return
+                task = self._pending_search
+                self._pending_search = None
+
+            request_id, game_version, engine, board_snapshot = task
+            try:
+                # The engine receives a private board copy, never self.board.
+                move = engine.choose_move(board_snapshot)
+                error = None
+            except Exception as exc:
+                move = None
+                error = f"{type(exc).__name__}: {exc}"
+
+            self._results.put((request_id, game_version, move, error))
+
+    def _request_bot_move(self, engine):
+        self._next_request_id += 1
+        request_id = self._next_request_id
+        game_version = self._game_version
+        board_snapshot = self.board.copy(stack=True)
+
+        self._thinking_request = request_id
+        self.engine_error = None
+        task = (request_id, game_version, engine, board_snapshot)
+        with self._worker_condition:
+            # Replacing this slot prevents a backlog of obsolete positions.
+            self._pending_search = task
+            self._worker_condition.notify()
+
+    def _poll_engine_results(self):
+        """Apply worker results only on the main/UI thread."""
+        while True:
+            try:
+                request_id, game_version, move, error = self._results.get_nowait()
+            except queue.Empty:
+                break
+
+            # A new game, undo, or move may have made this result stale.
+            if request_id != self._thinking_request:
+                continue
+            self._thinking_request = None
+            if game_version != self._game_version:
+                continue
+
+            if error:
+                self.engine_error = f"{error}"
+                self.last_move_time = pygame.time.get_ticks()
+                continue
+
+            if isinstance(move, str):
+                try:
+                    move = chess.Move.from_uci(move)
+                except ValueError:
+                    move = None
+
+            if move is None or move not in self.board.legal_moves:
+                self.engine_error = "Engine returned invalid move"
+                self.last_move_time = pygame.time.get_ticks()
+                continue
+
+            # Keep the move pending while paused; apply it after Resume.
+            self._ready_bot_move = (request_id, game_version, move)
+            self.engine_error = None
+
     def update(self):
-        engine = self.players[self.board.turn]
-        if self.outcome or self.paused or self.promotion or engine is None:
+        self._poll_engine_results()
+
+        if self.outcome or self.promotion:
             return
+
+        if self.paused:
+            return
+
+        # A completed move is applied on the UI thread, never in the worker.
+        if self._ready_bot_move is not None:
+            request_id, game_version, move = self._ready_bot_move
+            self._ready_bot_move = None
+            if (game_version == self._game_version
+                    and request_id == self._next_request_id
+                    and not self.human_to_move()
+                    and move in self.board.legal_moves):
+                self.play(move)
+            return
+
+        engine = self.players[self.board.turn]
+        if engine is None or self._thinking_request is not None:
+            return
+
         if pygame.time.get_ticks() - self.last_move_time >= self.delay:
-            self.play(engine.choose_move(self.board))
+            self._request_bot_move(engine)
+
+    def shutdown(self):
+        """Ask the daemon worker to exit after its current search returns."""
+        with self._worker_condition:
+            self._worker_shutdown = True
+            self._pending_search = None
+            self._worker_condition.notify_all()
 
     # ---- drawing ----------------------------------------------------------
 
@@ -354,7 +493,17 @@ class App:
                 return "Draw", reason
             return ("White wins" if self.outcome.winner else "Black wins"), reason
         side = "White" if self.board.turn else "Black"
-        return f"{side} to move", "Check" if self.board.is_check() else ""
+        if self.paused:
+            detail = "Paused"
+        elif self._thinking_request is not None:
+            detail = "Thinking..."
+        elif self._ready_bot_move is not None:
+            detail = "Move ready"
+        elif self.engine_error:
+            detail = self.engine_error.removeprefix('AttributeError: ')
+        else:
+            detail = "Check" if self.board.is_check() else ""
+        return f"{side} to move", detail
 
     def draw_board(self):
         for sq in chess.SQUARES:
@@ -480,13 +629,17 @@ class App:
         pygame.display.flip()
 
     def run(self):
-        while True:
-            for event in pygame.event.get():
-                self.handle_event(event)
-            self.update()
-            self.animate()
-            self.draw()
-            self.clock.tick(60)
+        try:
+            while self.running:
+                for event in pygame.event.get():
+                    self.handle_event(event)
+                self.update()
+                self.animate()
+                self.draw()
+                self.clock.tick(60)
+        finally:
+            self.shutdown()
+            pygame.quit()
 
 
 if __name__ == "__main__":
