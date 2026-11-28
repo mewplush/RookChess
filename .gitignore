@@ -1,3 +1,5 @@
 target/
 NOTAS.md
 positions.tsv
+train_log.txt
+.gitignore
