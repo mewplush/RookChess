@@ -1,4 +1,5 @@
-use crate::eval::{eval_core, finish, MATE};
+use crate::eval::{finish, hce, MATE};
+use crate::nnue;
 use crate::values::VALUES;
 use chess::*;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -67,6 +68,8 @@ pub struct Searcher {
     limit: Option<Duration>,
     start: Option<Instant>,
     ecache: Vec<(u64, i32)>, // zobrist -> cached eval core
+    use_nnue: bool,
+    acc: Vec<nnue::Acc>,
 }
 
 impl Searcher {
@@ -84,20 +87,42 @@ impl Searcher {
             limit: None,
             start: None,
             ecache: vec![(0, 0); 1 << 18],
+            use_nnue: nnue::loaded().is_some(),
+            acc: vec![nnue::Acc::ZERO; MAX_PLY],
         }
     }
 
-    /// Static eval with a small hash cache (the evaluation is the costliest part of a node).
-    fn eval(&mut self, b: &Board, hm: u32) -> i32 {
+    /// Static eval with a small hash cache. With a net loaded, `acc[ply]` is the
+    /// incrementally updated feature accumulator for this node.
+    fn eval(&mut self, b: &Board, hm: u32, ply: usize) -> i32 {
+        let mut s = finish(b, self.core(b, ply), hm);
+        if !self.use_nnue { s += 10; }
+        s
+    }
+
+    fn core(&mut self, b: &Board, ply: usize) -> i32 {
         let h = b.get_hash();
         let i = (h as usize) & ((1 << 18) - 1);
         let (k, v) = self.ecache[i];
-        let core = if k == h { v } else {
-            let c = eval_core(b);
-            self.ecache[i] = (h, c);
-            c
+        if k == h { return v; }
+        let c = if self.use_nnue {
+            nnue::loaded().unwrap().cp_white(&self.acc[ply], b.side_to_move())
+        } else {
+            hce(b)
         };
-        finish(b, core, hm)
+        self.ecache[i] = (h, c);
+        c
+    }
+
+    fn note_move(&mut self, ply: usize, before: &Board, after: &Board, mv: ChessMove) {
+        if !self.use_nnue { return; }
+        let cur = self.acc[ply];
+        self.acc[ply + 1] = nnue::loaded().unwrap().update(&cur, before, after, mv);
+    }
+
+    fn note_null(&mut self, ply: usize) {
+        if !self.use_nnue { return; }
+        self.acc[ply + 1] = self.acc[ply];
     }
 
     fn key(p: &Pos) -> u64 {
@@ -191,7 +216,7 @@ impl Searcher {
 
     fn quiesce(&mut self, p: &Pos, mut alpha: i32, beta: i32, ply: usize) -> R {
         self.visit()?;
-        if ply >= MAX_PLY - 1 { return Ok(self.eval(&p.b, p.hm)); }
+        if ply >= MAX_PLY - 1 { return Ok(self.eval(&p.b, p.hm, ply)); }
         let in_check = *p.b.checkers() != EMPTY;
         let moves;
         if in_check {
@@ -200,13 +225,14 @@ impl Searcher {
             if self.drawn(p) { return Ok(0); }
         } else {
             if self.drawn(p) { return Ok(0); }
-            let stand = self.eval(&p.b, p.hm);
+            let stand = self.eval(&p.b, p.hm, ply);
             if stand >= beta { return Ok(stand); }
             alpha = alpha.max(stand);
             moves = self.order_caps(p);
         }
         for m in moves {
             let c = p.child(m);
+            self.note_move(ply, &p.b, &c.b, m);
             self.hist.push(c.b.get_hash());
             let r = self.quiesce(&c, -beta, -alpha, ply + 1);
             self.hist.pop();
@@ -219,7 +245,7 @@ impl Searcher {
 
     fn negamax(&mut self, p: &Pos, depth: i32, mut alpha: i32, beta: i32, ply: usize, nul: bool) -> R {
         self.visit()?;
-        if ply >= MAX_PLY - 1 { return Ok(self.eval(&p.b, p.hm)); }
+        if ply >= MAX_PLY - 1 { return Ok(self.eval(&p.b, p.hm, ply)); }
         let in_check = *p.b.checkers() != EMPTY;
         let depth = if in_check { depth + 1 } else { depth }; // check extension
         if depth <= 0 { return self.quiesce(p, alpha, beta, ply); }
@@ -244,7 +270,7 @@ impl Searcher {
         }
         // Pruning on non-PV, non-check nodes (as in Stockfish).
         if ply > 0 && beta - alpha == 1 && !in_check && beta.abs() < MATE - MAX_PLY as i32 {
-            let stat = self.eval(&p.b, p.hm);
+            let stat = self.eval(&p.b, p.hm, ply);
             // Reverse futility pruning: static eval is far above beta.
             if depth <= 3 && stat - 120 * depth >= beta { return Ok(stat); }
             // Null-move pruning: if passing still beats beta, this node is too good.
@@ -253,6 +279,7 @@ impl Searcher {
             if nul && depth >= 3 && stat >= beta && non_pawn != EMPTY {
                 if let Some(nb) = p.b.null_move() {
                     let np = Pos { b: nb, hm: p.hm + 1 };
+                    self.note_null(ply);
                     let red = if depth >= 6 { 3 } else { 2 };
                     self.hist.push(nb.get_hash());
                     let r = self.negamax(&np, depth - 1 - red, -beta, -beta + 1, ply + 1, false);
@@ -271,6 +298,7 @@ impl Searcher {
         for (i, &m) in moves.iter().enumerate() {
             if ply == 0 { self.check_time()?; }
             let c = p.child(m);
+            self.note_move(ply, &p.b, &c.b, m);
             self.hist.push(c.b.get_hash());
             // Late-move reductions: late quiet moves are searched shallower first.
             let quiet = !is_capture(&p.b, m) && m.get_promotion().is_none();
@@ -321,8 +349,11 @@ impl Searcher {
         self.limit = time_limit;
         self.start = Some(Instant::now());
 
+        if self.use_nnue {
+            self.acc[0] = nnue::loaded().unwrap().refresh(&b);
+        }
         let mut best_move = Some(legal[0]);
-        let mut best_score = self.eval(&b, hm);
+        let mut best_score = self.eval(&b, hm, 0);
         let mut prev = best_score;
 
         for d in 1..=max_depth {

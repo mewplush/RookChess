@@ -1,7 +1,7 @@
 [package]
 name = "rookchess"
-version = "0.1.0"
-edition = "2021"
+version = "6.0.0"
+edition = "2026"
 
 [dependencies]
 chess = "3.2"
@@ -11,3 +11,10 @@ opt-level = 3
 lto = true
 codegen-units = 1
 panic = "abort"
+
+# Fast optimized build for `cargo run --profile train -- train positions.tsv`.
+[profile.train]
+inherits = "release"
+lto = false
+codegen-units = 16
+panic = "unwind"

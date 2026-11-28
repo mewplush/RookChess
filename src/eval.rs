@@ -179,8 +179,13 @@ fn rook_files(b: &Board, c: Color) -> i32 {
     sc
 }
 
-/// Static score from the side-to-move's perspective (centipawns).
+/// White's point of view. The NNUE is used when `nnue.bin` has been loaded.
 pub fn eval_core(b: &Board) -> i32 {
+    crate::nnue::try_eval_white(b).unwrap_or_else(|| hce(b))
+}
+
+/// Hand-crafted eval, white's point of view.
+pub fn hce(b: &Board) -> i32 {
     let (mut bmg, mut beg, mut phase, mut npm, mut pawns) = (0, 0, 0, 0, 0);
     for sq in *b.combined() {
         let (p, c) = (b.piece_on(sq).unwrap(), b.color_on(sq).unwrap());
@@ -218,14 +223,19 @@ pub fn eval_core(b: &Board) -> i32 {
     raw as i32 // White's point of view; depends only on the position
 }
 
-/// Applies the halfmove-clock damping and converts to the side to move's view.
+/// Halfmove-clock damping, then the side to move's point of view.
+/// The classical eval's +10 tempo is applied by the caller, not here: a net
+/// trained on search scores already prices the side to move.
 pub fn finish(b: &Board, core: i32, hm: u32) -> i32 {
     let mut raw = core as i64;
     raw -= raw * (hm.min(150) as i64) / 189;
     let raw = raw as i32;
-    (if b.side_to_move() == Color::White { raw } else { -raw }) + 10
+    if b.side_to_move() == Color::White { raw } else { -raw }
 }
 
 pub fn evaluate(b: &Board, hm: u32) -> i32 {
-    finish(b, eval_core(b), hm)
+    let nnue = crate::nnue::loaded().is_some();
+    let mut s = finish(b, eval_core(b), hm);
+    if !nnue { s += 10; }
+    s
 }

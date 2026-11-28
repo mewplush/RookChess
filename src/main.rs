@@ -1,5 +1,7 @@
 mod eval;
+mod nnue;
 mod search;
+mod train;
 mod values;
 
 use chess::{Board, ChessMove, Color, MoveGen};
@@ -112,6 +114,12 @@ fn run_bench(searcher: &Arc<Mutex<Searcher>>, depth: i32) {
 }
 
 fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("train") {
+        train::train(&args[1..]);
+        return;
+    }
+
     let stop = Arc::new(AtomicBool::new(false));
     let searcher = Arc::new(Mutex::new(Searcher::new(stop.clone())));
     let mut game = startpos();
@@ -121,12 +129,17 @@ fn main() {
         let t: Vec<&str> = line.split_whitespace().collect();
         match t.first().copied() {
             Some("uci") => {
-                println!("id name RookChess-Rust v5-evalcache-qcaps");
+                let nnue_on = nnue::loaded().is_some();
+                println!("id name {}", if nnue_on { "RookChess-Rust v6-nnue" } else { "RookChess-Rust v6-hce" });
                 println!("id author RookChess");
+                println!("info string {}", if nnue_on { "eval nnue" } else { "eval classical" });
                 println!("uciok");
             }
             Some("isready") => println!("readyok"),
-            Some("eval") => println!("eval {} (side to move)", eval::evaluate(&game.pos.b, game.pos.hm)),
+            Some("eval") => {
+                let kind = if nnue::loaded().is_some() { "nnue" } else { "classical" };
+                println!("eval {} ({kind}, side to move)", eval::evaluate(&game.pos.b, game.pos.hm));
+            }
             Some("ucinewgame") => {
                 searcher.lock().unwrap().clear();
                 game = startpos();
@@ -137,7 +150,7 @@ fn main() {
             Some("go") => {
                 let white = game.pos.b.side_to_move() == Color::White;
                 let (depth, limit) = parse_go(&t[1..], white);
-                println!("info string v4 search budget {:?} max depth {}", limit, depth);
+                println!("info string v6 search budget {:?} max depth {}", limit, depth);
                 let (pos, hist) = (game.pos, game.hist.clone());
                 let s = searcher.clone();
                 stop.store(false, Ordering::Relaxed);
