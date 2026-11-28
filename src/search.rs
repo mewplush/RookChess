@@ -1,4 +1,4 @@
-use crate::eval::{evaluate, MATE};
+use crate::eval::{eval_core, finish, MATE};
 use crate::values::VALUES;
 use chess::*;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -66,6 +66,7 @@ pub struct Searcher {
     stop: Arc<AtomicBool>,
     limit: Option<Duration>,
     start: Option<Instant>,
+    ecache: Vec<(u64, i32)>, // zobrist -> cached eval core
 }
 
 impl Searcher {
@@ -82,7 +83,21 @@ impl Searcher {
             stop,
             limit: None,
             start: None,
+            ecache: vec![(0, 0); 1 << 18],
         }
+    }
+
+    /// Static eval with a small hash cache (the evaluation is the costliest part of a node).
+    fn eval(&mut self, b: &Board, hm: u32) -> i32 {
+        let h = b.get_hash();
+        let i = (h as usize) & ((1 << 18) - 1);
+        let (k, v) = self.ecache[i];
+        let core = if k == h { v } else {
+            let c = eval_core(b);
+            self.ecache[i] = (h, c);
+            c
+        };
+        finish(b, core, hm)
     }
 
     fn key(p: &Pos) -> u64 {
@@ -149,6 +164,21 @@ impl Searcher {
         v.sort_by(|a, b| b.0.cmp(&a.0));
         v.into_iter().map(|x| x.1).collect()
     }
+    /// Captures, en passant and promotions only, generated directly (no full legal list).
+    fn order_caps(&self, p: &Pos) -> Vec<ChessMove> {
+        let mut gen = MoveGen::new_legal(&p.b);
+        gen.set_iterator_mask(*p.b.color_combined(!p.b.side_to_move()));
+        let mut v: Vec<(i32, ChessMove)> = Vec::with_capacity(16);
+        for m in &mut gen { v.push((self.score_move(p, m, None, MAX_PLY), m)); }
+        gen.set_iterator_mask(!EMPTY);
+        for m in &mut gen {
+            if m.get_promotion().is_some() || is_capture(&p.b, m) {
+                v.push((self.score_move(p, m, None, MAX_PLY), m));
+            }
+        }
+        v.sort_by(|a, b| b.0.cmp(&a.0));
+        v.into_iter().map(|x| x.1).collect()
+    }
     fn record_cutoff(&mut self, p: &Pos, m: ChessMove, depth: i32, ply: usize) {
         if is_capture(&p.b, m) || m.get_promotion().is_some() { return; }
         if ply < MAX_PLY && Some(m) != self.killers[ply][0] {
@@ -161,7 +191,7 @@ impl Searcher {
 
     fn quiesce(&mut self, p: &Pos, mut alpha: i32, beta: i32, ply: usize) -> R {
         self.visit()?;
-        if ply >= MAX_PLY - 1 { return Ok(evaluate(&p.b, p.hm)); }
+        if ply >= MAX_PLY - 1 { return Ok(self.eval(&p.b, p.hm)); }
         let in_check = *p.b.checkers() != EMPTY;
         let moves;
         if in_check {
@@ -170,10 +200,10 @@ impl Searcher {
             if self.drawn(p) { return Ok(0); }
         } else {
             if self.drawn(p) { return Ok(0); }
-            let stand = evaluate(&p.b, p.hm);
+            let stand = self.eval(&p.b, p.hm);
             if stand >= beta { return Ok(stand); }
             alpha = alpha.max(stand);
-            moves = self.order(p, true, None, ply);
+            moves = self.order_caps(p);
         }
         for m in moves {
             let c = p.child(m);
@@ -189,7 +219,7 @@ impl Searcher {
 
     fn negamax(&mut self, p: &Pos, depth: i32, mut alpha: i32, beta: i32, ply: usize, nul: bool) -> R {
         self.visit()?;
-        if ply >= MAX_PLY - 1 { return Ok(evaluate(&p.b, p.hm)); }
+        if ply >= MAX_PLY - 1 { return Ok(self.eval(&p.b, p.hm)); }
         let in_check = *p.b.checkers() != EMPTY;
         let depth = if in_check { depth + 1 } else { depth }; // check extension
         if depth <= 0 { return self.quiesce(p, alpha, beta, ply); }
@@ -214,7 +244,7 @@ impl Searcher {
         }
         // Pruning on non-PV, non-check nodes (as in Stockfish).
         if ply > 0 && beta - alpha == 1 && !in_check && beta.abs() < MATE - MAX_PLY as i32 {
-            let stat = evaluate(&p.b, p.hm);
+            let stat = self.eval(&p.b, p.hm);
             // Reverse futility pruning: static eval is far above beta.
             if depth <= 3 && stat - 120 * depth >= beta { return Ok(stat); }
             // Null-move pruning: if passing still beats beta, this node is too good.
@@ -292,7 +322,7 @@ impl Searcher {
         self.start = Some(Instant::now());
 
         let mut best_move = Some(legal[0]);
-        let mut best_score = evaluate(&b, hm);
+        let mut best_score = self.eval(&b, hm);
         let mut prev = best_score;
 
         for d in 1..=max_depth {

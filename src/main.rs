@@ -9,7 +9,7 @@ use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 struct Game {
     pos: Pos,
@@ -80,6 +80,37 @@ fn parse_go(t: &[&str], white: bool) -> (i32, Option<Duration>) {
     (depth.unwrap_or(64).min(64) as i32, ms.map(Duration::from_millis))
 }
 
+const BENCH_FENS: [&str; 6] = [
+    "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+    "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
+    "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1",
+    "r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1",
+    "rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8",
+    "r4rk1/1pp1qppp/p1np1n2/2b1p1B1/2B1P1b1/P1NP1N2/1PP1QPPP/R4RK1 w - - 0 10",
+];
+
+/// `bench [depth]`: fixed-depth search of a few positions, prints total nodes/time/nps.
+fn run_bench(searcher: &Arc<Mutex<Searcher>>, depth: i32) {
+    let s = searcher.clone();
+    thread::Builder::new()
+        .stack_size(64 << 20)
+        .spawn(move || {
+            let mut s = s.lock().unwrap();
+            let (mut nodes, t0) = (0u64, Instant::now());
+            for fen in BENCH_FENS {
+                let b = Board::from_str(fen).expect("bad bench FEN");
+                s.clear();
+                s.search(b, 0, &[], depth, None);
+                nodes += s.nodes;
+            }
+            let ms = t0.elapsed().as_millis().max(1);
+            println!("bench depth {} nodes {} time {} ms nps {}", depth, nodes, ms, nodes as u128 * 1000 / ms);
+        })
+        .expect("failed to start bench thread")
+        .join()
+        .ok();
+}
+
 fn main() {
     let stop = Arc::new(AtomicBool::new(false));
     let searcher = Arc::new(Mutex::new(Searcher::new(stop.clone())));
@@ -90,7 +121,7 @@ fn main() {
         let t: Vec<&str> = line.split_whitespace().collect();
         match t.first().copied() {
             Some("uci") => {
-                println!("id name RookChess-Rust v4-margin10");
+                println!("id name RookChess-Rust v5-evalcache-qcaps");
                 println!("id author RookChess");
                 println!("uciok");
             }
@@ -119,6 +150,10 @@ fn main() {
                         println!("bestmove {}", mv.map_or("0000".to_string(), |m| m.to_string()));
                     })
                     .expect("failed to start search thread");
+            }
+            Some("bench") => {
+                let depth = t.get(1).and_then(|d| d.parse().ok()).unwrap_or(8);
+                run_bench(&searcher, depth);
             }
             Some("stop") => stop.store(true, Ordering::Relaxed),
             Some("quit") => {

@@ -180,7 +180,7 @@ fn rook_files(b: &Board, c: Color) -> i32 {
 }
 
 /// Static score from the side-to-move's perspective (centipawns).
-pub fn evaluate(b: &Board, hm: u32) -> i32 {
+pub fn eval_core(b: &Board) -> i32 {
     let (mut bmg, mut beg, mut phase, mut npm, mut pawns) = (0, 0, 0, 0, 0);
     for sq in *b.combined() {
         let (p, c) = (b.piece_on(sq).unwrap(), b.color_on(sq).unwrap());
@@ -215,7 +215,17 @@ pub fn evaluate(b: &Board, hm: u32) -> i32 {
     let scale = (521 * pawns + npm) as i64;
     let mut raw = blended as i64;
     raw += scale * raw / 90_649;
+    raw as i32 // White's point of view; depends only on the position
+}
+
+/// Applies the halfmove-clock damping and converts to the side to move's view.
+pub fn finish(b: &Board, core: i32, hm: u32) -> i32 {
+    let mut raw = core as i64;
     raw -= raw * (hm.min(150) as i64) / 189;
     let raw = raw as i32;
     (if b.side_to_move() == Color::White { raw } else { -raw }) + 10
+}
+
+pub fn evaluate(b: &Board, hm: u32) -> i32 {
+    finish(b, eval_core(b), hm)
 }
