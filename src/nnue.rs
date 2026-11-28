@@ -35,8 +35,8 @@ const MAGIC: [u8; 8] = *b"RKNUE2\0\0";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Acc {
-    white: [i32; H],
-    black: [i32; H],
+    white: [i16; H],
+    black: [i16; H],
 }
 
 impl Acc {
@@ -81,6 +81,12 @@ impl Edits {
         self.add[self.na as usize] = (p, c, sq);
         self.na += 1;
     }
+}
+
+#[cfg(target_arch = "x86_64")]
+fn has_avx2() -> bool {
+    static F: OnceLock<bool> = OnceLock::new();
+    *F.get_or_init(|| is_x86_feature_detected!("avx2"))
 }
 
 pub struct Network {
@@ -237,16 +243,19 @@ pub(crate) fn quantize(ft: &[f32], ft_bias: &[f32], l1: &[f32], l1_bias: &[f32],
 }
 
 impl Network {
-    fn add_feat(&self, acc: &mut [i32; H], feat: usize, sign: i32) {
+    #[inline(always)]
+    fn add_feat(&self, acc: &mut [i16; H], feat: usize, sign: i32) {
         let w = &self.ft[feat * H..feat * H + H];
-        for i in 0..H {
-            acc[i] += sign * w[i] as i32;
+        if sign > 0 {
+            for i in 0..H { acc[i] = acc[i].wrapping_add(w[i]); }
+        } else {
+            for i in 0..H { acc[i] = acc[i].wrapping_sub(w[i]); }
         }
     }
 
-    fn gather(&self, idx: &[u16], n: u8) -> [i32; H] {
-        let mut acc = [0i32; H];
-        for i in 0..H { acc[i] = self.ft_bias[i] as i32; }
+    #[inline(always)]
+    fn gather(&self, idx: &[u16], n: u8) -> [i16; H] {
+        let mut acc = self.ft_bias;
         for k in 0..n as usize {
             self.add_feat(&mut acc, idx[k] as usize, 1);
         }
@@ -261,6 +270,22 @@ impl Network {
     /// Move `mv` was just played from `before` to `after`. A king step rebuilds
     /// that side; every other change adds and removes a handful of features.
     pub fn update(&self, prev: &Acc, before: &Board, after: &Board, mv: ChessMove) -> Acc {
+        #[cfg(target_arch = "x86_64")]
+        if has_avx2() {
+            // SAFETY: AVX2 support was just verified at run time.
+            return unsafe { self.update_avx2(prev, before, after, mv) };
+        }
+        self.update_impl(prev, before, after, mv)
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    unsafe fn update_avx2(&self, prev: &Acc, before: &Board, after: &Board, mv: ChessMove) -> Acc {
+        self.update_impl(prev, before, after, mv)
+    }
+
+    #[inline(always)]
+    fn update_impl(&self, prev: &Acc, before: &Board, after: &Board, mv: ChessMove) -> Acc {
         let e = edits(before, mv);
         let src = mv.get_source();
         let mover = before.color_on(src).unwrap();
@@ -290,9 +315,10 @@ impl Network {
         out
     }
 
-    fn accum_l1(&self, sum: &mut [i32; L2], acc: &[i32; H], offset: usize) {
+    #[inline(always)]
+    fn accum_l1(&self, sum: &mut [i32; L2], acc: &[i16; H], offset: usize) {
         for k in 0..H {
-            let x = acc[k].clamp(0, QA);
+            let x = acc[k].clamp(0, QA as i16) as i32;
             if x == 0 { continue; }
             let row = &self.l1[(offset + k) * L2..(offset + k + 1) * L2];
             for n in 0..L2 {
@@ -303,6 +329,22 @@ impl Network {
 
     /// Centipawns from white's point of view.
     pub fn cp_white(&self, acc: &Acc, stm: Color, bucket: usize) -> i32 {
+        #[cfg(target_arch = "x86_64")]
+        if has_avx2() {
+            // SAFETY: AVX2 support was just verified at run time.
+            return unsafe { self.cp_white_avx2(acc, stm, bucket) };
+        }
+        self.cp_white_impl(acc, stm, bucket)
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    unsafe fn cp_white_avx2(&self, acc: &Acc, stm: Color, bucket: usize) -> i32 {
+        self.cp_white_impl(acc, stm, bucket)
+    }
+
+    #[inline(always)]
+    fn cp_white_impl(&self, acc: &Acc, stm: Color, bucket: usize) -> i32 {
         let (us, them) = if stm == Color::White { (&acc.white, &acc.black) } else { (&acc.black, &acc.white) };
         let mut sum = [0i32; L2];
         self.accum_l1(&mut sum, us, 0);
