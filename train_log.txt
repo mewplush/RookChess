@@ -1,0 +1,97 @@
+HalfKA NNUE  inputs 22528  hidden 128  l2 32  out buckets 8  factorizer on  lambda 0.9  threads 1
+loaded 2005402 training and 106882 validation positions (0 skipped) in 0.8s
+epoch 1/8  204800/2005402  loss 0.6935  53337 pos/s  lr 0.00025
+epoch 1/8  409600/2005402  loss 0.6924  54642 pos/s  lr 0.00050
+epoch 1/8  614400/2005402  loss 0.6894  55633 pos/s  lr 0.00075
+epoch 1/8  819200/2005402  loss 0.6835  56710 pos/s  lr 0.00100
+epoch 1/8  1024000/2005402  loss 0.6762  56903 pos/s  lr 0.00100
+epoch 1/8  1228800/2005402  loss 0.6683  57104 pos/s  lr 0.00100
+epoch 1/8  1433600/2005402  loss 0.6609  55355 pos/s  lr 0.00100
+epoch 1/8  1638400/2005402  loss 0.6546  55813 pos/s  lr 0.00099
+epoch 1/8  1843200/2005402  loss 0.6493  56293 pos/s  lr 0.00099
+epoch 1/8  2005402/2005402  loss 0.6456  56316 pos/s  lr 0.00099
+epoch 1  train loss 0.6456  val loss 0.6052  mae 130.3 cp  sign 83.7%  (20000 held-out positions, lr 0.00099)
+wrote /home/claude/runs/factor.bin  (best val loss 0.6052, mae 130.3 cp)
+epoch 2/8  204800/2005402  loss 0.5976  56428 pos/s  lr 0.00098
+epoch 2/8  409600/2005402  loss 0.5975  55499 pos/s  lr 0.00097
+epoch 2/8  614400/2005402  loss 0.5972  54007 pos/s  lr 0.00097
+epoch 2/8  819200/2005402  loss 0.5967  53082 pos/s  lr 0.00096
+epoch 2/8  1024000/2005402  loss 0.5963  52234 pos/s  lr 0.00095
+epoch 2/8  1228800/2005402  loss 0.5959  53634 pos/s  lr 0.00094
+epoch 2/8  1433600/2005402  loss 0.5954  54007 pos/s  lr 0.00093
+epoch 2/8  1638400/2005402  loss 0.5950  53481 pos/s  lr 0.00092
+epoch 2/8  1843200/2005402  loss 0.5947  53880 pos/s  lr 0.00091
+epoch 2/8  2005402/2005402  loss 0.5944  53777 pos/s  lr 0.00090
+epoch 2  train loss 0.5944  val loss 0.5965  mae 113.6 cp  sign 86.3%  (20000 held-out positions, lr 0.00090)
+wrote /home/claude/runs/factor.bin  (best val loss 0.5965, mae 113.6 cp)
+epoch 3/8  204800/2005402  loss 0.5868  62664 pos/s  lr 0.00089
+epoch 3/8  409600/2005402  loss 0.5870  60634 pos/s  lr 0.00087
+epoch 3/8  614400/2005402  loss 0.5872  57809 pos/s  lr 0.00086
+epoch 3/8  819200/2005402  loss 0.5872  57929 pos/s  lr 0.00085
+epoch 3/8  1024000/2005402  loss 0.5871  58131 pos/s  lr 0.00083
+epoch 3/8  1228800/2005402  loss 0.5871  58647 pos/s  lr 0.00082
+epoch 3/8  1433600/2005402  loss 0.5870  58728 pos/s  lr 0.00080
+epoch 3/8  1638400/2005402  loss 0.5870  58791 pos/s  lr 0.00078
+epoch 3/8  1843200/2005402  loss 0.5869  58892 pos/s  lr 0.00077
+epoch 3/8  2005402/2005402  loss 0.5868  59116 pos/s  lr 0.00075
+epoch 3  train loss 0.5868  val loss 0.5945  mae 109.1 cp  sign 87.1%  (20000 held-out positions, lr 0.00075)
+wrote /home/claude/runs/factor.bin  (best val loss 0.5945, mae 109.1 cp)
+epoch 4/8  204800/2005402  loss 0.5835  55547 pos/s  lr 0.00073
+epoch 4/8  409600/2005402  loss 0.5835  54063 pos/s  lr 0.00072
+epoch 4/8  614400/2005402  loss 0.5832  55976 pos/s  lr 0.00070
+epoch 4/8  819200/2005402  loss 0.5830  57061 pos/s  lr 0.00068
+epoch 4/8  1024000/2005402  loss 0.5829  54954 pos/s  lr 0.00066
+epoch 4/8  1228800/2005402  loss 0.5829  56256 pos/s  lr 0.00064
+epoch 4/8  1433600/2005402  loss 0.5830  55580 pos/s  lr 0.00062
+epoch 4/8  1638400/2005402  loss 0.5830  56051 pos/s  lr 0.00060
+epoch 4/8  1843200/2005402  loss 0.5829  56665 pos/s  lr 0.00058
+epoch 4/8  2005402/2005402  loss 0.5829  56703 pos/s  lr 0.00057
+epoch 4  train loss 0.5829  val loss 0.5941  mae 106.8 cp  sign 87.5%  (20000 held-out positions, lr 0.00057)
+wrote /home/claude/runs/factor.bin  (best val loss 0.5941, mae 106.8 cp)
+epoch 5/8  204800/2005402  loss 0.5802  50857 pos/s  lr 0.00055
+epoch 5/8  409600/2005402  loss 0.5801  53469 pos/s  lr 0.00052
+epoch 5/8  614400/2005402  loss 0.5803  53291 pos/s  lr 0.00050
+epoch 5/8  819200/2005402  loss 0.5804  52028 pos/s  lr 0.00048
+epoch 5/8  1024000/2005402  loss 0.5804  53151 pos/s  lr 0.00046
+epoch 5/8  1228800/2005402  loss 0.5804  53860 pos/s  lr 0.00045
+epoch 5/8  1433600/2005402  loss 0.5805  53380 pos/s  lr 0.00043
+epoch 5/8  1638400/2005402  loss 0.5804  53578 pos/s  lr 0.00041
+epoch 5/8  1843200/2005402  loss 0.5803  53827 pos/s  lr 0.00039
+epoch 5/8  2005402/2005402  loss 0.5803  54064 pos/s  lr 0.00037
+epoch 5  train loss 0.5803  val loss 0.5936  mae 105.0 cp  sign 87.7%  (20000 held-out positions, lr 0.00037)
+wrote /home/claude/runs/factor.bin  (best val loss 0.5936, mae 105.0 cp)
+epoch 6/8  204800/2005402  loss 0.5785  44288 pos/s  lr 0.00035
+epoch 6/8  409600/2005402  loss 0.5784  48614 pos/s  lr 0.00033
+epoch 6/8  614400/2005402  loss 0.5786  50046 pos/s  lr 0.00032
+epoch 6/8  819200/2005402  loss 0.5785  50814 pos/s  lr 0.00030
+epoch 6/8  1024000/2005402  loss 0.5784  49845 pos/s  lr 0.00028
+epoch 6/8  1228800/2005402  loss 0.5785  50270 pos/s  lr 0.00026
+epoch 6/8  1433600/2005402  loss 0.5786  50837 pos/s  lr 0.00025
+epoch 6/8  1638400/2005402  loss 0.5786  51663 pos/s  lr 0.00023
+epoch 6/8  1843200/2005402  loss 0.5786  51202 pos/s  lr 0.00022
+epoch 6/8  2005402/2005402  loss 0.5786  50902 pos/s  lr 0.00020
+epoch 6  train loss 0.5786  val loss 0.5934  mae 104.0 cp  sign 87.9%  (20000 held-out positions, lr 0.00020)
+wrote /home/claude/runs/factor.bin  (best val loss 0.5934, mae 104.0 cp)
+epoch 7/8  204800/2005402  loss 0.5778  55254 pos/s  lr 0.00019
+epoch 7/8  409600/2005402  loss 0.5777  52349 pos/s  lr 0.00018
+epoch 7/8  614400/2005402  loss 0.5775  51658 pos/s  lr 0.00016
+epoch 7/8  819200/2005402  loss 0.5774  51836 pos/s  lr 0.00015
+epoch 7/8  1024000/2005402  loss 0.5773  52595 pos/s  lr 0.00014
+epoch 7/8  1228800/2005402  loss 0.5773  53361 pos/s  lr 0.00013
+epoch 7/8  1433600/2005402  loss 0.5775  53754 pos/s  lr 0.00012
+epoch 7/8  1638400/2005402  loss 0.5776  54227 pos/s  lr 0.00011
+epoch 7/8  1843200/2005402  loss 0.5776  53385 pos/s  lr 0.00010
+epoch 7/8  2005402/2005402  loss 0.5775  53579 pos/s  lr 0.00009
+epoch 7  train loss 0.5775  val loss 0.5934  mae 103.6 cp  sign 88.0%  (20000 held-out positions, lr 0.00009)
+epoch 8/8  204800/2005402  loss 0.5766  44868 pos/s  lr 0.00008
+epoch 8/8  409600/2005402  loss 0.5768  45287 pos/s  lr 0.00008
+epoch 8/8  614400/2005402  loss 0.5768  46436 pos/s  lr 0.00007
+epoch 8/8  819200/2005402  loss 0.5767  46683 pos/s  lr 0.00006
+epoch 8/8  1024000/2005402  loss 0.5768  48020 pos/s  lr 0.00006
+epoch 8/8  1228800/2005402  loss 0.5769  49140 pos/s  lr 0.00006
+epoch 8/8  1433600/2005402  loss 0.5769  49671 pos/s  lr 0.00005
+epoch 8/8  1638400/2005402  loss 0.5769  50159 pos/s  lr 0.00005
+epoch 8/8  1843200/2005402  loss 0.5769  50046 pos/s  lr 0.00005
+epoch 8/8  2005402/2005402  loss 0.5769  50917 pos/s  lr 0.00005
+epoch 8  train loss 0.5769  val loss 0.5935  mae 103.4 cp  sign 87.8%  (20000 held-out positions, lr 0.00005)
+done in 5.0 min. best validation loss 0.5934. weights in /home/claude/runs/factor.bin

@@ -106,7 +106,7 @@ impl Searcher {
         let (k, v) = self.ecache[i];
         if k == h { return v; }
         let c = if self.use_nnue {
-            nnue::loaded().unwrap().cp_white(&self.acc[ply], b.side_to_move())
+            nnue::loaded().unwrap().cp_white(&self.acc[ply], b.side_to_move(), nnue::out_bucket(b))
         } else {
             hce(b)
         };

@@ -115,9 +115,10 @@ fn run_bench(searcher: &Arc<Mutex<Searcher>>, depth: i32) {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.first().map(String::as_str) == Some("train") {
-        train::train(&args[1..]);
-        return;
+    match args.first().map(String::as_str) {
+        Some("train") => { train::train(&args[1..]); return; }
+        Some("evalnet") => { train::evalnet(&args[1..]); return; }
+        _ => {}
     }
 
     let stop = Arc::new(AtomicBool::new(false));
