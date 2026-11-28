@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 const INF: i32 = 1_000_000;
 const MAX_PLY: usize = 128;
-const TT_BITS: usize = 20;
+const TT_BITS: usize = 22; // 4M entries (~100 MB)
 const ASPIRATION: i32 = 35;
 
 #[derive(Clone, Copy, PartialEq)]

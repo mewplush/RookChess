@@ -66,13 +66,13 @@ fn parse_go(t: &[&str], white: bool) -> (i32, Option<Duration>) {
     }
     let ms = if let Some(ms) = movetime {
         // Safety margin: Cute Chess forfeits on even a few ms of overshoot.
-        Some(ms.saturating_sub((ms / 25).max(50)).max(1))
+        Some(ms.saturating_sub((ms / 10).max(100)).max(1))
     } else {
         let (time, inc) = if white { (wt, wi) } else { (bt, bi) };
         time.map(|tm| {
             let moves = mtg.unwrap_or(30).max(1);
             let budget = (tm / moves + inc * 3 / 4).min(tm * 7 / 10);
-            budget.saturating_sub(50).max(1) // keep a margin for lag
+            budget.saturating_sub(100).max(1) // keep a margin for lag
         })
     };
     // No depth, no clock and no `infinite`: don't think forever.
@@ -90,7 +90,7 @@ fn main() {
         let t: Vec<&str> = line.split_whitespace().collect();
         match t.first().copied() {
             Some("uci") => {
-                println!("id name RookChess-Rust v3-timemargin");
+                println!("id name RookChess-Rust v4-margin10");
                 println!("id author RookChess");
                 println!("uciok");
             }
@@ -106,6 +106,7 @@ fn main() {
             Some("go") => {
                 let white = game.pos.b.side_to_move() == Color::White;
                 let (depth, limit) = parse_go(&t[1..], white);
+                println!("info string v4 search budget {:?} max depth {}", limit, depth);
                 let (pos, hist) = (game.pos, game.hist.clone());
                 let s = searcher.clone();
                 stop.store(false, Ordering::Relaxed);
