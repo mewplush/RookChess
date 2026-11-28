@@ -93,9 +93,23 @@ pub struct Network {
     ft_bias: [i16; H],
     ft: Box<[i16]>,
     l1_bias: [i32; L2],
+    l1p: Box<[i16]>, // l1 regrouped in input pairs for the AVX2 path
     l1: Box<[i16]>,
     l2_bias: [i32; OB],
     l2: [[i32; L2]; OB],
+}
+
+/// Regroups `l1` as [input pair][output][2] so one `madd` handles two inputs for eight outputs.
+fn interleave_l1(l1: &[i16]) -> Box<[i16]> {
+    let mut out = vec![0i16; l1.len()];
+    for jp in 0..H {
+        for n in 0..L2 {
+            for t in 0..2 {
+                out[(jp * L2 + n) * 2 + t] = l1[(2 * jp + t) * L2 + n];
+            }
+        }
+    }
+    out.into_boxed_slice()
 }
 
 /// Output-weight set for a position: 2..=5 pieces -> 0, 6..=9 -> 1, ... 30..=32 -> 7.
@@ -236,6 +250,7 @@ pub(crate) fn quantize(ft: &[f32], ft_bias: &[f32], l1: &[f32], l1_bias: &[f32],
         ft_bias: bias,
         ft: ft_q.into_boxed_slice(),
         l1_bias: l1b,
+        l1p: interleave_l1(&l1_q),
         l1: l1_q.into_boxed_slice(),
         l2_bias: l2b,
         l2: l2w,
@@ -339,16 +354,46 @@ impl Network {
 
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "avx2")]
+    unsafe fn l1_avx2(&self, us: &[i16; H], them: &[i16; H]) -> [i32; L2] {
+        use std::arch::x86_64::*;
+        let zero = _mm256_setzero_si256();
+        let hi = _mm256_set1_epi16(QA as i16);
+        let mut x = [0i16; 2 * H];
+        for (half, src) in [us, them].into_iter().enumerate() {
+            for c in 0..H / 16 {
+                let v = _mm256_loadu_si256(src.as_ptr().add(c * 16) as *const __m256i);
+                let v = _mm256_min_epi16(_mm256_max_epi16(v, zero), hi);
+                _mm256_storeu_si256(x.as_mut_ptr().add(half * H + c * 16) as *mut __m256i, v);
+            }
+        }
+        let mut s = [_mm256_setzero_si256(); L2 / 8];
+        let w = self.l1p.as_ptr();
+        let xp = x.as_ptr() as *const i32;
+        for jp in 0..H {
+            let xv = _mm256_set1_epi32(xp.add(jp).read_unaligned());
+            let base = w.add(jp * L2 * 2);
+            for g in 0..L2 / 8 {
+                let wv = _mm256_loadu_si256(base.add(g * 16) as *const __m256i);
+                s[g] = _mm256_add_epi32(s[g], _mm256_madd_epi16(xv, wv));
+            }
+        }
+        let mut out = [0i32; L2];
+        for g in 0..L2 / 8 {
+            _mm256_storeu_si256(out.as_mut_ptr().add(g * 8) as *mut __m256i, s[g]);
+        }
+        out
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
     unsafe fn cp_white_avx2(&self, acc: &Acc, stm: Color, bucket: usize) -> i32 {
-        self.cp_white_impl(acc, stm, bucket)
+        let (us, them) = if stm == Color::White { (&acc.white, &acc.black) } else { (&acc.black, &acc.white) };
+        let sum = self.l1_avx2(us, them);
+        self.finish_l2(sum, stm, bucket)
     }
 
     #[inline(always)]
-    fn cp_white_impl(&self, acc: &Acc, stm: Color, bucket: usize) -> i32 {
-        let (us, them) = if stm == Color::White { (&acc.white, &acc.black) } else { (&acc.black, &acc.white) };
-        let mut sum = [0i32; L2];
-        self.accum_l1(&mut sum, us, 0);
-        self.accum_l1(&mut sum, them, H);
+    fn finish_l2(&self, sum: [i32; L2], stm: Color, bucket: usize) -> i32 {
         let w2 = &self.l2[bucket];
         let mut num = self.l2_bias[bucket] as i64;
         for n in 0..L2 {
@@ -357,6 +402,15 @@ impl Network {
         }
         let stm_cp = cp_from_z_num(num).clamp(-CP_CLAMP, CP_CLAMP);
         if stm == Color::White { stm_cp } else { -stm_cp }
+    }
+
+    #[inline(always)]
+    fn cp_white_impl(&self, acc: &Acc, stm: Color, bucket: usize) -> i32 {
+        let (us, them) = if stm == Color::White { (&acc.white, &acc.black) } else { (&acc.black, &acc.white) };
+        let mut sum = [0i32; L2];
+        self.accum_l1(&mut sum, us, 0);
+        self.accum_l1(&mut sum, them, H);
+        self.finish_l2(sum, stm, bucket)
     }
 
     pub fn save(&self, path: &Path) -> io::Result<()> {
@@ -398,7 +452,7 @@ impl Network {
         let l2_bias = read_i32s::<OB>(&mut r)?;
         let mut l2 = [[0i32; L2]; OB];
         for row in &mut l2 { *row = read_i32s::<L2>(&mut r)?; }
-        Ok(Network { ft_bias, ft, l1_bias, l1, l2_bias, l2 })
+        Ok(Network { ft_bias, ft, l1_bias, l1p: interleave_l1(&l1), l1, l2_bias, l2 })
     }
 }
 
@@ -493,6 +547,7 @@ mod tests {
             ft_bias: bias,
             ft: ft.into_boxed_slice(),
             l1_bias: [0; L2],
+            l1p: vec![0i16; 2 * H * L2].into_boxed_slice(),
             l1: vec![0i16; 2 * H * L2].into_boxed_slice(),
             l2_bias: [0; OB],
             l2: [[0; L2]; OB],

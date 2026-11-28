@@ -325,7 +325,8 @@ impl Searcher {
             let mut g = MoveGen::new_legal(&p.b);
             g.set_iterator_mask(*p.b.color_combined(!p.b.side_to_move()));
             for m in &mut g { out.push((self.score_move(p, m, None, ply), m)); }
-            g.set_iterator_mask(!EMPTY);
+            let rest = if p.b.en_passant().is_some() { !EMPTY } else { BitBoard(0xFF00_0000_0000_00FF) };
+            g.set_iterator_mask(rest);
             for m in &mut g {
                 if m.get_promotion().is_some() || is_capture(&p.b, m) {
                     out.push((self.score_move(p, m, None, ply), m));
