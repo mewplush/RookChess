@@ -65,15 +65,18 @@ fn parse_go(t: &[&str], white: bool) -> (i32, Option<Duration>) {
         }
     }
     let ms = if let Some(ms) = movetime {
-        Some(ms)
+        // Safety margin: Cute Chess forfeits on even a few ms of overshoot.
+        Some(ms.saturating_sub((ms / 25).max(50)).max(1))
     } else {
         let (time, inc) = if white { (wt, wi) } else { (bt, bi) };
         time.map(|tm| {
             let moves = mtg.unwrap_or(30).max(1);
             let budget = (tm / moves + inc * 3 / 4).min(tm * 7 / 10);
-            budget.saturating_sub(30).max(1) // keep a little margin for lag
+            budget.saturating_sub(50).max(1) // keep a margin for lag
         })
     };
+    // No depth, no clock and no `infinite`: don't think forever.
+    let ms = if ms.is_none() && depth.is_none() && !t.contains(&"infinite") { Some(5000) } else { ms };
     (depth.unwrap_or(64).min(64) as i32, ms.map(Duration::from_millis))
 }
 
@@ -87,11 +90,12 @@ fn main() {
         let t: Vec<&str> = line.split_whitespace().collect();
         match t.first().copied() {
             Some("uci") => {
-                println!("id name RookChess-Rust");
+                println!("id name RookChess-Rust v3-timemargin");
                 println!("id author RookChess");
                 println!("uciok");
             }
             Some("isready") => println!("readyok"),
+            Some("eval") => println!("eval {} (side to move)", eval::evaluate(&game.pos.b, game.pos.hm)),
             Some("ucinewgame") => {
                 searcher.lock().unwrap().clear();
                 game = startpos();

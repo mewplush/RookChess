@@ -187,12 +187,12 @@ impl Searcher {
         Ok(alpha)
     }
 
-    fn negamax(&mut self, p: &Pos, depth: i32, mut alpha: i32, beta: i32, ply: usize) -> R {
+    fn negamax(&mut self, p: &Pos, depth: i32, mut alpha: i32, beta: i32, ply: usize, nul: bool) -> R {
         self.visit()?;
         if ply >= MAX_PLY - 1 { return Ok(evaluate(&p.b, p.hm)); }
-        if depth <= 0 { return self.quiesce(p, alpha, beta, ply); }
-
         let in_check = *p.b.checkers() != EMPTY;
+        let depth = if in_check { depth + 1 } else { depth }; // check extension
+        if depth <= 0 { return self.quiesce(p, alpha, beta, ply); }
         if ply > 0 && !in_check && self.drawn(p) { return Ok(0); }
 
         let (a0, b0) = (alpha, beta);
@@ -212,6 +212,27 @@ impl Searcher {
                 }
             }
         }
+        // Pruning on non-PV, non-check nodes (as in Stockfish).
+        if ply > 0 && beta - alpha == 1 && !in_check && beta.abs() < MATE - MAX_PLY as i32 {
+            let stat = evaluate(&p.b, p.hm);
+            // Reverse futility pruning: static eval is far above beta.
+            if depth <= 3 && stat - 120 * depth >= beta { return Ok(stat); }
+            // Null-move pruning: if passing still beats beta, this node is too good.
+            let stm = p.b.side_to_move();
+            let non_pawn = *p.b.color_combined(stm) & !(*p.b.pieces(Piece::Pawn) | *p.b.pieces(Piece::King));
+            if nul && depth >= 3 && stat >= beta && non_pawn != EMPTY {
+                if let Some(nb) = p.b.null_move() {
+                    let np = Pos { b: nb, hm: p.hm + 1 };
+                    let red = if depth >= 6 { 3 } else { 2 };
+                    self.hist.push(nb.get_hash());
+                    let r = self.negamax(&np, depth - 1 - red, -beta, -beta + 1, ply + 1, false);
+                    self.hist.pop();
+                    let sc = -r?;
+                    if sc >= beta { return Ok(if sc >= MATE - MAX_PLY as i32 { beta } else { sc }); }
+                }
+            }
+        }
+
         let moves = self.order(p, false, tt_mv, ply);
         if moves.is_empty() { return Ok(if in_check { -MATE + ply as i32 } else { 0 }); }
         if ply > 0 && in_check && self.drawn(p) { return Ok(0); }
@@ -221,11 +242,23 @@ impl Searcher {
             if ply == 0 { self.check_time()?; }
             let c = p.child(m);
             self.hist.push(c.b.get_hash());
+            // Late-move reductions: late quiet moves are searched shallower first.
+            let quiet = !is_capture(&p.b, m) && m.get_promotion().is_none();
+            let gives_check = *c.b.checkers() != EMPTY;
+            let red = if i >= 3 && depth >= 3 && !in_check && quiet && !gives_check {
+                1 + (i >= 8 && depth >= 6) as i32
+            } else { 0 };
             let r = if i == 0 {
-                self.negamax(&c, depth - 1, -beta, -alpha, ply + 1)
+                self.negamax(&c, depth - 1, -beta, -alpha, ply + 1, true)
             } else {
-                match self.negamax(&c, depth - 1, -alpha - 1, -alpha, ply + 1) {
-                    Ok(s) if -s > alpha && -s < beta => self.negamax(&c, depth - 1, -beta, -alpha, ply + 1),
+                let mut res = self.negamax(&c, depth - 1 - red, -alpha - 1, -alpha, ply + 1, true);
+                if red > 0 {
+                    if let Ok(s) = res {
+                        if -s > alpha { res = self.negamax(&c, depth - 1, -alpha - 1, -alpha, ply + 1, true); }
+                    }
+                }
+                match res {
+                    Ok(s) if -s > alpha && -s < beta => self.negamax(&c, depth - 1, -beta, -alpha, ply + 1, true),
                     o => o,
                 }
             };
@@ -273,12 +306,12 @@ impl Searcher {
                 ((prev - ASPIRATION).max(-INF), (prev + ASPIRATION).min(INF))
             };
             self.iter_move = None;
-            let mut res = self.negamax(&p, d, alpha, beta, 0);
+            let mut res = self.negamax(&p, d, alpha, beta, 0, true);
             if let Ok(s) = res {
                 if s <= alpha || s >= beta {
                     alpha = -INF; beta = INF;
                     self.iter_move = None;
-                    res = self.negamax(&p, d, alpha, beta, 0);
+                    res = self.negamax(&p, d, alpha, beta, 0, true);
                 }
             }
             match res {
