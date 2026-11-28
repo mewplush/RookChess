@@ -49,8 +49,8 @@ fn set_position(args: &[&str]) -> Option<Game> {
     Some(Game { pos, hist })
 }
 
-/// Returns (max depth, time limit) from the tokens after `go`.
-fn parse_go(t: &[&str], white: bool) -> (i32, Option<Duration>) {
+/// Returns (max depth, soft time target, hard time limit) from the tokens after `go`.
+fn parse_go(t: &[&str], white: bool, overhead: u64) -> (i32, Option<Duration>, Option<Duration>) {
     let (mut depth, mut movetime, mut mtg) = (None, None, None);
     let (mut wt, mut bt, mut wi, mut bi) = (None, None, 0u64, 0u64);
     for i in 0..t.len() {
@@ -66,20 +66,24 @@ fn parse_go(t: &[&str], white: bool) -> (i32, Option<Duration>) {
             _ => {}
         }
     }
-    let ms = if let Some(ms) = movetime {
-        // Safety margin: Cute Chess forfeits on even a few ms of overshoot.
-        Some(ms.saturating_sub((ms / 10).max(100)).max(1))
+    // `soft` = target per move (None: use everything up to `hard`), `hard` = absolute limit.
+    let (mut soft, mut hard) = if let Some(ms) = movetime {
+        (None, Some(ms.saturating_sub(overhead).max(1)))
     } else {
         let (time, inc) = if white { (wt, wi) } else { (bt, bi) };
-        time.map(|tm| {
-            let moves = mtg.unwrap_or(30).max(1);
-            let budget = (tm / moves + inc * 3 / 4).min(tm * 7 / 10);
-            budget.saturating_sub(100).max(1) // keep a margin for lag
-        })
+        match time {
+            Some(tm) => {
+                let moves = mtg.unwrap_or(30).max(1);
+                let soft = (tm / moves + inc * 3 / 4).min(tm * 3 / 10).saturating_sub(overhead).max(1);
+                let hard = (soft * 3).min(tm * 6 / 10).saturating_sub(overhead).max(soft);
+                (Some(soft), Some(hard))
+            }
+            None => (None, None),
+        }
     };
     // No depth, no clock and no `infinite`: don't think forever.
-    let ms = if ms.is_none() && depth.is_none() && !t.contains(&"infinite") { Some(5000) } else { ms };
-    (depth.unwrap_or(64).min(64) as i32, ms.map(Duration::from_millis))
+    if hard.is_none() && depth.is_none() && !t.contains(&"infinite") { soft = None; hard = Some(5000); }
+    (depth.unwrap_or(64).min(64) as i32, soft.map(Duration::from_millis), hard.map(Duration::from_millis))
 }
 
 const BENCH_FENS: [&str; 6] = [
@@ -102,7 +106,7 @@ fn run_bench(searcher: &Arc<Mutex<Searcher>>, depth: i32) {
             for fen in BENCH_FENS {
                 let b = Board::from_str(fen).expect("bad bench FEN");
                 s.clear();
-                s.search(b, 0, &[], depth, None);
+                s.search(b, 0, &[], depth, None, None);
                 nodes += s.nodes;
             }
             let ms = t0.elapsed().as_millis().max(1);
@@ -124,6 +128,7 @@ fn main() {
     let stop = Arc::new(AtomicBool::new(false));
     let searcher = Arc::new(Mutex::new(Searcher::new(stop.clone())));
     let mut game = startpos();
+    let mut overhead: u64 = 30;
 
     for line in io::stdin().lock().lines() {
         let Ok(line) = line else { break };
@@ -131,12 +136,30 @@ fn main() {
         match t.first().copied() {
             Some("uci") => {
                 let nnue_on = nnue::loaded().is_some();
-                println!("id name {}", if nnue_on { "RookChess-Rust v6-nnue" } else { "RookChess-Rust v6-hce" });
+                println!("id name {}", if nnue_on { "RookChess-Rust v7-nnue" } else { "RookChess-Rust v7-hce" });
                 println!("id author RookChess");
                 println!("info string {}", if nnue_on { "eval nnue" } else { "eval classical" });
+                println!("option name Hash type spin default 128 min 1 max 8192");
+                println!("option name Move Overhead type spin default 30 min 0 max 5000");
                 println!("uciok");
             }
             Some("isready") => println!("readyok"),
+            Some("setoption") => {
+                // setoption name <Name> value <N>
+                let ni = t.iter().position(|x| x.eq_ignore_ascii_case("name"));
+                let vi = t.iter().position(|x| x.eq_ignore_ascii_case("value"));
+                if let (Some(ni), Some(vi)) = (ni, vi) {
+                    if ni < vi {
+                        let name = t[ni + 1..vi].join(" ").to_lowercase();
+                        let val = t.get(vi + 1).and_then(|x| x.parse::<usize>().ok());
+                        match (name.as_str(), val) {
+                            ("hash", Some(mb)) => searcher.lock().unwrap().resize_tt(mb.min(8192)),
+                            ("move overhead", Some(ms)) => overhead = ms.min(5000) as u64,
+                            _ => {}
+                        }
+                    }
+                }
+            }
             Some("eval") => {
                 let kind = if nnue::loaded().is_some() { "nnue" } else { "classical" };
                 println!("eval {} ({kind}, side to move)", eval::evaluate(&game.pos.b, game.pos.hm));
@@ -150,8 +173,8 @@ fn main() {
             }
             Some("go") => {
                 let white = game.pos.b.side_to_move() == Color::White;
-                let (depth, limit) = parse_go(&t[1..], white);
-                println!("info string v6 search budget {:?} max depth {}", limit, depth);
+                let (depth, soft, hard) = parse_go(&t[1..], white, overhead);
+                println!("info string v7 search soft {:?} hard {:?} max depth {}", soft, hard, depth);
                 let (pos, hist) = (game.pos, game.hist.clone());
                 let s = searcher.clone();
                 stop.store(false, Ordering::Relaxed);
@@ -160,7 +183,7 @@ fn main() {
                     .stack_size(64 << 20)
                     .spawn(move || {
                         let mut s = s.lock().unwrap();
-                        let (_, mv) = s.search(pos.b, pos.hm, &hist, depth, limit);
+                        let (_, mv) = s.search(pos.b, pos.hm, &hist, depth, soft, hard);
                         println!("bestmove {}", mv.map_or("0000".to_string(), |m| m.to_string()));
                     })
                     .expect("failed to start search thread");
