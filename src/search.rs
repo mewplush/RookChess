@@ -259,6 +259,8 @@ fn pick(list: &mut [(i32, ChessMove)], i: usize) -> ChessMove {
 // ---------------------------------------------------------------- searcher
 
 pub struct Searcher {
+    /// Suppresses `info` output (benchmarks).
+    pub quiet: bool,
     pub ctl: Arc<PonderCtl>,
     tt: Arc<TtTable>,
     helpers: Vec<Searcher>,
@@ -303,6 +305,7 @@ impl Searcher {
             }
         }
         Searcher {
+            quiet: false,
             ctl: Arc::new(PonderCtl::default()),
             tt,
             helpers: Vec::new(),
@@ -901,7 +904,9 @@ impl Searcher {
             if let Some((m, o)) = tb::root_move(&b, hm) {
                 if legal.contains(&m) {
                     let score = match o { tb::Outcome::Win => TB_WIN, tb::Outcome::Loss => -TB_WIN, tb::Outcome::Draw => 0 };
-                    println!("info depth 1 score cp {score} nodes 0 pv {m} string tablebase");
+                    self.nodes = 0;
+                    self.total.store(0, Ordering::Relaxed);
+                    if !self.quiet { println!("info depth 1 score cp {score} nodes 0 pv {m} string tablebase"); }
                     return (score, Some(m));
                 }
             }
@@ -970,7 +975,7 @@ impl Searcher {
                         fell = d > 1 && s < prev - 30;
                         best_score = s; prev = s; best_move = Some(m); self.completed_depth = d;
                         let ms = self.start.map_or(1, |t| t.elapsed().as_millis()).max(1);
-                        if helper_id == 0 {
+                        if helper_id == 0 && !self.quiet {
                             let n = self.total_nodes();
                             println!("info depth {} score {} nodes {} nps {} time {} pv {}",
                                      d, uci_score(s), n, n as u128 * 1000 / ms, ms, m);

@@ -90,14 +90,110 @@ fn parse_go(t: &[&str], white: bool, overhead: u64) -> (i32, Option<Duration>, O
     (depth.unwrap_or(64).min(64) as i32, soft.map(Duration::from_millis), hard.map(Duration::from_millis))
 }
 
-const BENCH_FENS: [&str; 6] = [
+const BENCH_FENS: [&str; 54] = [
     "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
     "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
     "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1",
     "r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1",
     "rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8",
     "r4rk1/1pp1qppp/p1np1n2/2b1p1B1/2B1P1b1/P1NP1N2/1PP1QPPP/R4RK1 w - - 0 10",
+    "2b1k1nr/1p2bppp/1qn1p3/4P3/1pBP4/4BN2/5PPP/1N1Q1RK1 b k - 2 14",
+    "2rq1rk1/pp3ppp/2b1p3/4P3/1n1Pp3/2N1P3/PP4PP/R1BQ1RK1 w - - 2 16",
+    "r2qkb1r/1p1nnpp1/p3p2p/4P3/3BN3/3p1N2/PP3PPP/R2Q1RK1 b kq - 2 14",
+    "5rk1/ppp1nppp/5q2/3p1b2/3P4/N1P2PP1/PP2QKBP/4R3 b - - 2 20",
+    "rn2k2r/pp3ppp/2p1p3/q2n4/3P2P1/2P2Q1P/P1PB4/1K1R1B1R b kq - 4 13",
+    "r1bqkb1r/pp2pppp/2np1n2/8/2B1P3/2N2N2/PP3PPP/R1BQK2R w KQkq - 2 7",
+    "r1b1k2r/5ppp/p1n1p3/1p1pq1P1/2n4Q/2NB4/PPP3P1/1K1R2NR b kq - 3 18",
+    "4k2r/1b2qppp/p1p1p3/1p1nP3/4N3/P4QP1/BPP5/3K1R2 b k - 2 20",
+    "r4rk1/1pp2ppp/4bnn1/pP2p3/Pq6/1N1PPN1P/4BPP1/R1Q2RK1 w - - 0 18",
+    "r2q1rk1/pb1n1ppp/1p2p1n1/2pP4/4P3/2N1BPP1/PP4BP/2RQ1RK1 b - - 0 14",
+    "1n3rk1/pp4p1/1bp4p/4Pp2/1P3B2/2P2N1P/1P3PP1/3R2K1 w - - 2 23",
+    "2kr4/pp4p1/7p/3rbp2/3N4/2PKP3/PP1B2P1/R6Q b - - 1 20",
+    "8/pkp5/2p5/2P2Kp1/1P3p2/PR3P1p/6r1/8 w - - 0 37",
+    "r2r4/2p2pk1/1p2q1p1/2n1p3/2P1P3/4Q2P/5PP1/2R1R1K1 b - - 2 25",
+    "7k/pp5p/3r4/3B1p2/1P1P2rP/6P1/P4K2/8 w - - 1 32",
+    "Q7/2b2ppk/2p4p/1p1p3b/2nP4/4PNPP/N3BP1K/1q6 w - - 3 27",
+    "r3k2r/pppq1p2/n2b4/3P4/3P4/4PQ2/P1P3B1/R1B2RK1 w kq - 1 19",
+    "8/5kpp/5p2/R1p5/BpP2P2/6P1/r6P/6K1 b - - 0 31",
+    "3R4/r6r/p1p2pkp/B1p3p1/2P3P1/4NN1b/P4P1P/4R1K1 b - - 0 30",
+    "5rk1/pp2p2p/3pb3/6r1/2P1P3/1P6/P3B2P/1R4RK b - - 4 27",
+    "2r2r1k/p5pB/1p2p3/2qp4/5Pn1/4P2R/PP4PP/RQ4K1 b - - 6 20",
+    "4rrk1/N4ppp/p3pn2/2Pp4/NP6/8/P4PPP/2R1R1K1 b - - 0 26",
+    "3k4/1r5r/R7/1p2p3/1P2P2p/P2P3P/5P1P/2R2K2 b - - 0 33",
+    "r7/pp2b3/2p1bknB/4pp2/2Pp4/3P1B2/PP2KPP1/7R w - - 0 27",
+    "6r1/1p3k2/p1b1p3/3pPp2/1P2n1p1/P2R2P1/6NP/2R3K1 b - - 17 48",
+    "1r5k/p4p1p/b1r1pp2/2Np4/P1nR3P/1N4P1/5PK1/2R5 w - - 5 34",
+    "6k1/p1R1b1p1/1p2pp1p/7q/3PbPN1/4B2P/PP4PK/8 b - - 3 27",
+    "r4rk1/1p4pp/1q2pn2/8/Q7/Pn4PP/1P1B2B1/R3R2K w - - 1 22",
+    "2k1r3/1p6/1Bp2p2/4p1p1/7p/2P2R2/PK6/8 b - - 1 32",
+    "8/1p6/p2pR3/3r1k2/1P3p2/8/P1K5/8 w - - 2 41",
+    "8/8/3k2p1/1p4P1/p2K3p/PqP4P/3R4/8 w - - 2 56",
+    "4r1k1/8/p7/6Kp/1p4p1/1P4P1/P1P4P/2R5 b - - 1 33",
+    "8/8/8/7p/5ppN/5P2/4k1K1/8 b - - 2 53",
+    "8/5p1p/3k2p1/2N5/1P6/P7/5PPP/2n1K3 b - - 4 34",
+    "8/4k3/3p4/2r4P/2N1P1P1/5K2/8/8 w - - 5 43",
+    "8/5p2/8/3kb3/6P1/4BK1p/8/8 b - - 1 49",
+    "8/6pk/7p/1PQp4/8/4P2P/5qPK/8 b - - 2 46",
+    "8/4bp2/3p1kp1/1R5p/P3P3/2P2P2/6KP/8 b - - 0 49",
+    "8/5kp1/R3r2p/8/8/7P/6P1/5K2 w - - 1 46",
+    "2k3r1/p1p5/5p2/7B/1R5P/P1PP4/1P5K/8 b - - 0 34",
+    "8/8/4k3/8/2p5/2P5/3K4/3R4 w - - 0 1",
+    "8/5pk1/6p1/8/3R4/6P1/5PK1/4r3 w - - 0 1",
+    "4k3/8/8/8/8/8/PPP5/R3K3 w Q - 0 1",
+    "8/8/1k6/2b5/2pP4/8/5K2/8 b - - 0 1",
+    "6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1",
+    "8/2k5/8/2K1P3/8/8/8/8 w - - 0 1",
+    "r3k2r/pp3ppp/2n1bn2/3p4/3P4/2N1BN2/PP3PPP/R3K2R w KQkq - 0 1",
+    "2r3k1/pp3pp1/4p2p/3pP3/3P4/P1R3P1/1P3P1P/6K1 w - - 0 1",
 ];
+
+/// Endgame-heavy positions for `tbbench`; the deeper ones only reach the tables after trades.
+const TB_BENCH_FENS: [&str; 8] = [
+    "8/5pk1/6p1/8/3R4/6P1/5PK1/4r3 w - - 0 1",
+    "8/pp3k2/2p2p2/8/8/2P2P2/PP3K2/8 w - - 0 1",
+    "4k3/8/8/8/8/8/PPP5/R3K3 w - - 0 1",
+    "8/8/4k3/8/2p5/2P5/3K4/3R4 w - - 0 1",
+    "6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1",
+    "8/2k5/8/2K1P3/8/8/8/8 w - - 0 1",
+    "8/8/1k6/2b5/2pP4/8/5K2/8 b - - 0 1",
+    "2r3k1/pp3pp1/4p2p/3pP3/3P4/P1R3P1/1P3P1P/6K1 w - - 0 1",
+];
+
+/// `tbbench [depth]`: the same endgames searched with the tables unloaded and loaded.
+fn tb_bench(searcher: &Arc<Mutex<Searcher>>, depth: i32) {
+    if tb::max_pieces() == 0 { println!("tbbench: no tablebases loaded (use SyzygyPath)"); return; }
+    let path = tb::current_path();
+    let s = searcher.clone();
+    thread::Builder::new().stack_size(64 << 20).spawn(move || {
+        let mut s = s.lock().unwrap();
+        s.quiet = true;
+        println!("tbbench depth {depth}, tables up to {} pieces", tb::max_pieces());
+        println!("{:>2} {:>3} | {:>10} {:>7} {:>6} {:>6} | {:>10} {:>7} {:>6} {:>6} {:>8} {:>6}",
+                 "#", "men", "off nodes", "ms", "score", "move", "on nodes", "ms", "score", "move", "probes", "hits");
+        let (mut t_off, mut t_on, mut n_off, mut n_on, mut differ) = (0u128, 0u128, 0u64, 0u64, 0);
+        for (i, fen) in TB_BENCH_FENS.iter().enumerate() {
+            let b = Board::from_str(fen).expect("bad tbbench FEN");
+            let mut run = |on: bool| {
+                let _ = tb::set_path(if on { &path } else { "" });
+                tb::reset_stats();
+                s.clear();
+                let t0 = Instant::now();
+                let (sc, mv) = s.search(b, 0, &[], depth, None, None);
+                (s.total_nodes(), t0.elapsed().as_millis().max(1), sc, mv.map_or("-".into(), |m| m.to_string()), tb::stats())
+            };
+            let off = run(false);
+            let on = run(true);
+            if off.3 != on.3 { differ += 1; }
+            t_off += off.1; t_on += on.1; n_off += off.0; n_on += on.0;
+            println!("{:>2} {:>3} | {:>10} {:>7} {:>6} {:>6} | {:>10} {:>7} {:>6} {:>6} {:>8} {:>6}",
+                     i + 1, b.combined().popcnt(), off.0, off.1, off.2, off.3, on.0, on.1, on.2, on.3, on.4 .0, on.4 .1);
+        }
+        let _ = tb::set_path(&path);
+        s.quiet = false;
+        println!("total: tables off {n_off} nodes {t_off} ms; tables on {n_on} nodes {t_on} ms; different best move in {differ} of {}", TB_BENCH_FENS.len());
+        println!("(scores of +-30000 are tablebase results; a different move is expected where the tables know better)");
+    }).expect("failed to start tbbench thread").join().ok();
+}
 
 /// `bench [depth]`: fixed-depth search of a few positions, prints total nodes/time/nps.
 fn run_bench(searcher: &Arc<Mutex<Searcher>>, depth: i32) {
@@ -126,6 +222,18 @@ fn main() {
     match args.first().map(String::as_str) {
         Some("train") => { train::train(&args[1..]); return; }
         Some("evalnet") => { train::evalnet(&args[1..]); return; }
+        // `rookchess tbtest <syzygy folder> [positions]` and `rookchess tbbench <folder> [depth]`
+        Some(cmd @ ("tbtest" | "tbbench")) => {
+            let Some(path) = args.get(1) else { eprintln!("usage: rookchess {cmd} <syzygy folder> [n]"); return };
+            match tb::set_path(path) { Ok(m) => println!("{m}"), Err(e) => { println!("Syzygy: could not load tables ({e})"); return } }
+            if cmd == "tbtest" {
+                let n = args.get(2).and_then(|v| v.parse().ok()).unwrap_or(300);
+                std::process::exit(if tb::selftest(n) { 0 } else { 1 });
+            }
+            let depth = args.get(2).and_then(|v| v.parse().ok()).unwrap_or(14);
+            tb_bench(&Arc::new(Mutex::new(Searcher::new(Arc::new(AtomicBool::new(false))))), depth);
+            return;
+        }
         _ => {}
     }
 
@@ -134,6 +242,8 @@ fn main() {
     let mut game = startpos();
     let mut overhead: u64 = 100;
     let mut ponder_opt = false;
+    // Shown with the first `go`, not at setoption: GUIs and lichess-bot warn about output there.
+    let mut tb_note: Option<String> = tb::auto_load();
     let ctl = searcher.lock().unwrap().ctl.clone();
 
     for line in io::stdin().lock().lines() {
@@ -142,7 +252,7 @@ fn main() {
         match t.first().copied() {
             Some("uci") => {
                 let nnue_on = nnue::loaded().is_some();
-                println!("id name {}", if nnue_on { "RookChess-Rust v7-nnue" } else { "RookChess-Rust v7-hce" });
+                println!("id name {}", if nnue_on { "RookChess-Rust v9-nnue" } else { "RookChess-Rust v9-hce" });
                 println!("id author RookChess");
                 println!("info string {}", if nnue_on { "eval nnue" } else { "eval classical" });
                 println!("option name Hash type spin default 128 min 1 max 8192");
@@ -163,11 +273,10 @@ fn main() {
                         let val = t.get(vi + 1).and_then(|x| x.parse::<usize>().ok());
                         if name == "syzygypath" {
                             let path = t[vi + 1..].join(" ");
-                            match tb::set_path(&path) {
-                                Ok(0) => println!("info string Syzygy: no tablebases loaded"),
-                                Ok(n) => println!("info string Syzygy: {n} table files found, up to {} pieces", tb::max_pieces()),
-                                Err(e) => println!("info string Syzygy: could not load tables ({e})"),
-                            }
+                            tb_note = Some(match tb::set_path(&path) {
+                                Ok(msg) => msg,
+                                Err(e) => format!("Syzygy: could not load tables ({e})"),
+                            });
                         }
                         if name == "ponder" {
                             ponder_opt = t.get(vi + 1).map_or(false, |v| v.eq_ignore_ascii_case("true"));
@@ -195,7 +304,8 @@ fn main() {
             Some("go") => {
                 let white = game.pos.b.side_to_move() == Color::White;
                 let (depth, soft, hard) = parse_go(&t[1..], white, overhead);
-                println!("info string v7 search soft {:?} hard {:?} max depth {}", soft, hard, depth);
+                if let Some(n) = tb_note.take() { println!("info string {n}"); }
+                println!("info string v9 search soft {:?} hard {:?} max depth {}", soft, hard, depth);
                 let (pos, hist) = (game.pos, game.hist.clone());
                 let s = searcher.clone();
                 let ponder = t.contains(&"ponder");
@@ -231,6 +341,9 @@ fn main() {
                 let depth = t.get(1).and_then(|d| d.parse().ok()).unwrap_or(8);
                 run_bench(&searcher, depth);
             }
+            Some("tbtest") => { tb::selftest(t.get(1).and_then(|v| v.parse().ok()).unwrap_or(300)); }
+            Some("tbbench") => tb_bench(&searcher, t.get(1).and_then(|v| v.parse().ok()).unwrap_or(14)),
+            Some("tbinfo") => println!("info string Syzygy: {}", if tb::max_pieces() > 0 { format!("loaded, up to {} pieces", tb::max_pieces()) } else { "not loaded".into() }),
             Some("ponderhit") => {
                 ctl.hit_ns.store(search::now_ns(), Ordering::SeqCst);
                 ctl.pondering.store(false, Ordering::SeqCst);
