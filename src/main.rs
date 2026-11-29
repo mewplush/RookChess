@@ -107,7 +107,7 @@ fn run_bench(searcher: &Arc<Mutex<Searcher>>, depth: i32) {
                 let b = Board::from_str(fen).expect("bad bench FEN");
                 s.clear();
                 s.search(b, 0, &[], depth, None, None);
-                nodes += s.nodes;
+                nodes += s.total_nodes();
             }
             let ms = t0.elapsed().as_millis().max(1);
             println!("bench depth {} nodes {} time {} ms nps {}", depth, nodes, ms, nodes as u128 * 1000 / ms);
@@ -136,10 +136,11 @@ fn main() {
         match t.first().copied() {
             Some("uci") => {
                 let nnue_on = nnue::loaded().is_some();
-                println!("id name {}", if nnue_on { "RookChess-Rust v7-nnue" } else { "RookChess-Rust v7-hce" });
-                println!("id author RookChess");
+                println!("id name {}", if nnue_on { "RookChess-Rust v8-nnue" } else { "RookChess-Rust v8-hce" });
+                println!("id author MewPlush");
                 println!("info string {}", if nnue_on { "eval nnue" } else { "eval classical" });
                 println!("option name Hash type spin default 128 min 1 max 8192");
+                println!("option name Threads type spin default 1 min 1 max 64");
                 println!("option name Move Overhead type spin default 30 min 0 max 5000");
                 println!("uciok");
             }
@@ -154,6 +155,7 @@ fn main() {
                         let val = t.get(vi + 1).and_then(|x| x.parse::<usize>().ok());
                         match (name.as_str(), val) {
                             ("hash", Some(mb)) => searcher.lock().unwrap().resize_tt(mb.min(8192)),
+                            ("threads", Some(n)) => searcher.lock().unwrap().set_threads(n),
                             ("move overhead", Some(ms)) => overhead = ms.min(5000) as u64,
                             _ => {}
                         }

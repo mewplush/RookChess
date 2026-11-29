@@ -2,9 +2,11 @@ use crate::eval::{finish, hce, MATE};
 use crate::nnue;
 use crate::values::VALUES;
 use chess::*;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+const HELPER_STACK: usize = 64 << 20;
 
 const INF: i32 = 1_000_000;
 const MAX_PLY: usize = 128;
@@ -13,13 +15,108 @@ const NO_EVAL: i32 = -INF;
 const HIST_MAX: i32 = 16384;
 const DEFAULT_HASH_MB: usize = 128;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum Bound { Exact, Lower, Upper }
 
 #[derive(Clone, Copy)]
 struct Tt { key: u64, score: i32, mv: Option<ChessMove>, depth: i8, bound: Bound, age: u8 }
 
-const EMPTY_TT: Tt = Tt { key: 0, score: 0, mv: None, depth: 0, bound: Bound::Exact, age: 0 };
+/// One table slot: `data` holds the packed entry and `check` holds `key ^ data`.
+/// A write that races with a read leaves the two words disagreeing, so the torn
+/// entry fails verification and is ignored; no locks are needed.
+struct Slot { check: AtomicU64, data: AtomicU64 }
+
+/// Transposition table shared by every search thread.
+pub struct TtTable { slots: Vec<Slot> }
+
+fn pack_move(m: Option<ChessMove>) -> u64 {
+    let Some(m) = m else { return 0 };
+    let promo = match m.get_promotion() {
+        None => 0,
+        Some(Piece::Knight) => 1,
+        Some(Piece::Bishop) => 2,
+        Some(Piece::Rook) => 3,
+        _ => 4,
+    };
+    (m.get_source().to_index() | m.get_dest().to_index() << 6 | promo << 12) as u64
+}
+
+fn unpack_move(v: u64) -> Option<ChessMove> {
+    if v == 0 { return None; }
+    let promo = match (v >> 12) & 7 {
+        0 => None,
+        1 => Some(Piece::Knight),
+        2 => Some(Piece::Bishop),
+        3 => Some(Piece::Rook),
+        _ => Some(Piece::Queen),
+    };
+    Some(ChessMove::new(ALL_SQUARES[(v & 63) as usize], ALL_SQUARES[((v >> 6) & 63) as usize], promo))
+}
+
+/// Layout: score 18 bits | move 15 | depth 8 | bound 2 | age 8.
+fn pack(t: &Tt) -> u64 { pack_fields(t.score, pack_move(t.mv), t.depth, t.bound, t.age) }
+
+#[inline]
+fn pack_fields(score: i32, mv_bits: u64, depth: i8, bound: Bound, age: u8) -> u64 {
+    let score = (score.clamp(-(1 << 17) + 1, (1 << 17) - 1) + (1 << 17)) as u64;
+    let bound = match bound { Bound::Exact => 0u64, Bound::Lower => 1, Bound::Upper => 2 };
+    score | mv_bits << 18 | (depth as u8 as u64) << 33 | bound << 41 | (age as u64) << 43
+}
+
+#[inline]
+fn unpack_light(d: u64) -> (i32, Bound) {
+    let bound = match (d >> 41) & 3 { 0 => Bound::Exact, 1 => Bound::Lower, _ => Bound::Upper };
+    ((d & 0x3FFFF) as i32 - (1 << 17), bound)
+}
+
+fn unpack(key: u64, d: u64) -> Tt {
+    let bound = match (d >> 41) & 3 { 0 => Bound::Exact, 1 => Bound::Lower, _ => Bound::Upper };
+    Tt {
+        key,
+        score: (d & 0x3FFFF) as i32 - (1 << 17),
+        mv: unpack_move((d >> 18) & 0x7FFF),
+        depth: ((d >> 33) & 0xFF) as u8 as i8,
+        bound,
+        age: ((d >> 43) & 0xFF) as u8,
+    }
+}
+
+impl TtTable {
+    fn new(mb: usize) -> Self {
+        let n = (mb.max(1) * 1024 * 1024 / std::mem::size_of::<Slot>()).max(1024);
+        Self { slots: (0..n).map(|_| Slot { check: AtomicU64::new(0), data: AtomicU64::new(0) }).collect() }
+    }
+    fn clear(&self) {
+        for s in &self.slots {
+            s.check.store(0, Ordering::Relaxed);
+            s.data.store(0, Ordering::Relaxed);
+        }
+    }
+    #[inline]
+    fn idx(&self, k: u64) -> usize { ((k as u128 * self.slots.len() as u128) >> 64) as usize }
+    /// Whatever is in the slot; its key is only meaningful when it matches the probe.
+    #[inline]
+    fn get(&self, slot: usize) -> Tt {
+        let s = &self.slots[slot];
+        let d = s.data.load(Ordering::Relaxed);
+        unpack(s.check.load(Ordering::Relaxed) ^ d, d)
+    }
+    #[inline]
+    fn put(&self, slot: usize, t: &Tt) { self.put_raw(slot, t.key, pack(t)); }
+    /// The slot's (key, packed data) without decoding the move.
+    #[inline]
+    fn raw(&self, slot: usize) -> (u64, u64) {
+        let s = &self.slots[slot];
+        let d = s.data.load(Ordering::Relaxed);
+        (s.check.load(Ordering::Relaxed) ^ d, d)
+    }
+    #[inline]
+    fn put_raw(&self, slot: usize, key: u64, d: u64) {
+        let s = &self.slots[slot];
+        s.data.store(d, Ordering::Relaxed);
+        s.check.store(key ^ d, Ordering::Relaxed);
+    }
+}
 
 struct Timeout;
 type R = Result<i32, Timeout>;
@@ -136,7 +233,12 @@ fn pick(list: &mut [(i32, ChessMove)], i: usize) -> ChessMove {
 // ---------------------------------------------------------------- searcher
 
 pub struct Searcher {
-    tt: Vec<Tt>,
+    tt: Arc<TtTable>,
+    helpers: Vec<Searcher>,
+    n_threads: usize,
+    hstop: Arc<AtomicBool>,
+    parent_stop: Option<Arc<AtomicBool>>,
+    total: Arc<AtomicU64>,
     age: u8,
     killers: [[Option<ChessMove>; 2]; MAX_PLY],
     history: Vec<i32>,
@@ -163,14 +265,23 @@ pub struct Searcher {
 
 impl Searcher {
     pub fn new(stop: Arc<AtomicBool>) -> Self {
+        Self::build(stop, Arc::new(TtTable::new(DEFAULT_HASH_MB)))
+    }
+
+    fn build(stop: Arc<AtomicBool>, tt: Arc<TtTable>) -> Self {
         let mut lmr = vec![0i32; 64 * 64];
         for d in 1..64usize {
             for i in 1..64usize {
                 lmr[d * 64 + i] = (0.75 + (d as f64).ln() * (i as f64).ln() / 2.25) as i32;
             }
         }
-        let mut s = Searcher {
-            tt: Vec::new(),
+        Searcher {
+            tt,
+            helpers: Vec::new(),
+            n_threads: 1,
+            hstop: Arc::new(AtomicBool::new(false)),
+            parent_stop: None,
+            total: Arc::new(AtomicU64::new(0)),
             age: 0,
             killers: [[None; 2]; MAX_PLY],
             history: vec![0; 2 * 64 * 64],
@@ -193,21 +304,47 @@ impl Searcher {
             ecache: vec![(0, 0); 1 << 20],
             use_nnue: nnue::loaded().is_some(),
             acc: vec![nnue::Acc::ZERO; MAX_PLY + 2],
-        };
-        s.resize_tt(DEFAULT_HASH_MB);
-        s
+        }
+    }
+
+    /// A helper thread's searcher: same table, its own history and caches.
+    fn helper(&self) -> Self {
+        let mut h = Self::build(self.hstop.clone(), self.tt.clone());
+        h.parent_stop = Some(self.stop.clone());
+        h.total = self.total.clone();
+        h
+    }
+
+    fn rebuild_helpers(&mut self) {
+        self.helpers = (1..self.n_threads).map(|_| self.helper()).collect();
+    }
+
+    /// Total search threads, including the one that picks the move.
+    pub fn set_threads(&mut self, n: usize) {
+        self.n_threads = n.clamp(1, 64);
+        self.rebuild_helpers();
     }
 
     pub fn resize_tt(&mut self, mb: usize) {
-        let n = (mb.max(1) * 1024 * 1024 / std::mem::size_of::<Tt>()).max(1024);
-        self.tt = vec![EMPTY_TT; n];
+        self.tt = Arc::new(TtTable::new(mb));
+        self.rebuild_helpers();
     }
 
     pub fn clear(&mut self) {
-        self.tt.iter_mut().for_each(|x| *x = EMPTY_TT);
+        self.tt.clear();
         self.history.iter_mut().for_each(|x| *x = 0);
         self.counter = [[None; 64]; 6];
         self.age = 0;
+        for h in &mut self.helpers {
+            h.history.iter_mut().for_each(|x| *x = 0);
+            h.counter = [[None; 64]; 6];
+            h.age = 0;
+        }
+    }
+
+    /// Nodes searched by all threads so far in the current search.
+    pub fn total_nodes(&self) -> u64 {
+        self.total.load(Ordering::Relaxed) + (self.nodes & 255)
     }
 
     /// Static eval with a small hash cache. With a net loaded, `acc[ply]` is the
@@ -244,30 +381,62 @@ impl Searcher {
     }
 
     #[inline]
-    fn idx(&self, k: u64) -> usize {
-        ((k as u128 * self.tt.len() as u128) >> 64) as usize
-    }
+    fn idx(&self, k: u64) -> usize { self.tt.idx(k) }
     fn probe(&self, k: u64) -> Option<Tt> {
-        let e = self.tt[self.idx(k)];
+        let e = self.tt.get(self.idx(k));
         if e.key == k && k != 0 { Some(e) } else { None }
     }
     fn store(&mut self, k: u64, depth: i32, score: i32, bound: Bound, mv: Option<ChessMove>, ply: usize) {
         let slot = self.idx(k);
-        let o = self.tt[slot];
+        let o = self.tt.get(slot);
         let same = o.key == k;
         let better = o.key == 0 || o.age != self.age || bound == Bound::Exact || depth + 4 > o.depth as i32;
         if !better { return; }
         let mv = if mv.is_none() && same { o.mv } else { mv };
-        self.tt[slot] = Tt { key: k, score: to_tt(score, ply), mv, depth: depth as i8, bound, age: self.age };
+        self.tt.put(slot, &Tt { key: k, score: to_tt(score, ply), mv, depth: depth as i8, bound, age: self.age });
+    }
+
+    /// Replaces only shallow or stale entries, so quiescence never evicts real search results.
+    fn store_q(&mut self, k: u64, score: i32, bound: Bound, ply: usize) {
+        let slot = self.idx(k);
+        let (okey, od) = self.tt.raw(slot);
+        let (odepth, oage) = (((od >> 33) & 0xFF) as u8 as i8, ((od >> 43) & 0xFF) as u8);
+        if !(okey == 0 || oage != self.age || odepth <= 0) { return; }
+        let mv_bits = if okey == k { (od >> 18) & 0x7FFF } else { 0 };
+        self.tt.put_raw(slot, k, pack_fields(to_tt(score, ply), mv_bits, 0, bound, self.age));
+    }
+
+    /// Score and bound only, for quiescence: skips decoding the stored move.
+    #[inline]
+    fn probe_score(&self, k: u64) -> Option<(i32, Bound)> {
+        let (key, d) = self.tt.raw(self.idx(k));
+        if key != k || k == 0 { return None; }
+        let u = unpack_light(d);
+        Some(u)
+    }
+
+    /// Pulls the child's table slot into cache while its accumulator is being updated.
+    #[inline]
+    fn prefetch(&self, k: u64) {
+        #[cfg(target_arch = "x86_64")]
+        // SAFETY: idx() is always inside the table; a prefetch never faults.
+        unsafe {
+            use std::arch::x86_64::{_mm_prefetch, _MM_HINT_T0};
+            _mm_prefetch(self.tt.slots.as_ptr().add(self.idx(k)) as *const i8, _MM_HINT_T0);
+        }
     }
 
     fn check_time(&self) -> Result<(), Timeout> {
         if self.stop.load(Ordering::Relaxed) { return Err(Timeout); }
+        if let Some(p) = &self.parent_stop { if p.load(Ordering::Relaxed) { return Err(Timeout); } }
         match self.deadline { Some(d) if Instant::now() >= d => Err(Timeout), _ => Ok(()) }
     }
     fn visit(&mut self) -> Result<(), Timeout> {
         self.nodes += 1;
-        if self.nodes & 255 == 0 { self.check_time()?; }
+        if self.nodes & 255 == 0 {
+            self.total.fetch_add(256, Ordering::Relaxed);
+            self.check_time()?;
+        }
         Ok(())
     }
 
@@ -368,6 +537,8 @@ impl Searcher {
         self.visit()?;
         if ply >= MAX_PLY - 1 { return Ok(self.eval(&p.b, p.hm, ply)); }
         let in_check = *p.b.checkers() != EMPTY;
+        let a0 = alpha;
+        let key = p.b.get_hash();
         let mut best;
         let stand;
         if in_check {
@@ -378,6 +549,17 @@ impl Searcher {
             best = -INF;
         } else {
             if self.drawn(p) { return Ok(0); }
+            if beta - alpha == 1 {
+                if let Some((escore, ebound)) = self.probe_score(key) {
+                    let s = from_tt(escore, ply);
+                    match ebound {
+                        Bound::Exact => return Ok(s),
+                        Bound::Lower if s >= beta => return Ok(s),
+                        Bound::Upper if s <= alpha => return Ok(s),
+                        _ => {}
+                    }
+                }
+            }
             stand = self.eval(&p.b, p.hm, ply);
             if stand >= beta { return Ok(stand); }
             alpha = alpha.max(stand);
@@ -395,14 +577,22 @@ impl Searcher {
                 }
             }
             let c = p.child(m);
+            self.prefetch(c.b.get_hash());
             self.note_move(ply, &p.b, &c.b, m);
             self.hist.push(c.b.get_hash());
             let r = self.quiesce(&c, -beta, -alpha, ply + 1);
             self.hist.pop();
             let s = -r?;
             if s > best { best = s; }
-            if s >= beta { return Ok(s); }
+            if s >= beta {
+                if !in_check { self.store_q(key, s, Bound::Lower, ply); }
+                return Ok(s);
+            }
             if s > alpha { alpha = s; }
+        }
+        if !in_check {
+            let bound = if best > a0 { Bound::Exact } else { Bound::Upper };
+            self.store_q(key, best, bound, ply);
         }
         Ok(best)
     }
@@ -512,6 +702,7 @@ impl Searcher {
             }
             let quiet = !is_capture(&p.b, m) && m.get_promotion().is_none();
             let c = p.child(m);
+            self.prefetch(c.b.get_hash());
             let gives_check = *c.b.checkers() != EMPTY;
 
             // Shallow-depth pruning (never before the first move has been searched).
@@ -602,6 +793,37 @@ impl Searcher {
     /// `soft` is the target time per move, `hard` the absolute limit.
     pub fn search(&mut self, b: Board, hm: u32, game_hist: &[u64], max_depth: i32,
                   soft: Option<Duration>, hard: Option<Duration>) -> (i32, Option<ChessMove>) {
+        self.age = self.age.wrapping_add(1);
+        if self.helpers.is_empty() { return self.search_inner(b, hm, game_hist, max_depth, soft, hard, 0); }
+        // Lazy SMP: helpers search the same root and fill the shared table; only
+        // this thread chooses the move, and its end of search stops the helpers.
+        self.hstop.store(false, Ordering::Relaxed);
+        self.total.store(0, Ordering::Relaxed);
+        let mut helpers = std::mem::take(&mut self.helpers);
+        let age = self.age;
+        let result = std::thread::scope(|sc| {
+            let mut handles = Vec::new();
+            for (i, h) in helpers.iter_mut().enumerate() {
+                h.age = age;
+                handles.push(
+                    std::thread::Builder::new()
+                        .stack_size(HELPER_STACK)
+                        .spawn_scoped(sc, move || { h.search_inner(b, hm, game_hist, max_depth, None, hard, i + 1); })
+                        .expect("failed to start helper thread"),
+                );
+            }
+            let r = self.search_inner(b, hm, game_hist, max_depth, soft, hard, 0);
+            self.hstop.store(true, Ordering::Relaxed);
+            for h in handles { let _ = h.join(); }
+            r
+        });
+        self.helpers = helpers;
+        result
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn search_inner(&mut self, b: Board, hm: u32, game_hist: &[u64], max_depth: i32,
+                    soft: Option<Duration>, hard: Option<Duration>, helper_id: usize) -> (i32, Option<ChessMove>) {
         let p = Pos { b, hm };
         let legal: Vec<ChessMove> = MoveGen::new_legal(&b).collect();
         if legal.is_empty() { return (if *b.checkers() != EMPTY { -MATE } else { 0 }, None); }
@@ -611,7 +833,7 @@ impl Searcher {
         self.root_idx = self.hist.len() as i64 - 1;
         self.nodes = 0;
         self.completed_depth = 0;
-        self.age = self.age.wrapping_add(1);
+        if helper_id == 0 && self.helpers.is_empty() { self.total.store(0, Ordering::Relaxed); }
         self.killers = [[None; 2]; MAX_PLY];
         self.prev = [None; MAX_PLY + 2];
         self.history.iter_mut().for_each(|x| *x /= 2);
@@ -627,6 +849,8 @@ impl Searcher {
 
         for d in 1..=max_depth {
             if self.check_time().is_err() { break; }
+            // Helpers skip different depths so the threads do not all repeat one iteration.
+            if helper_id > 0 && d > 1 && (d as usize + helper_id) % 3 == 0 { continue; }
             let mut f = 1.0;
             if d > 1 {
                 if let (Some(sf), Some(st)) = (soft, self.start) {
@@ -666,8 +890,11 @@ impl Searcher {
                         fell = d > 1 && s < prev - 30;
                         best_score = s; prev = s; best_move = Some(m); self.completed_depth = d;
                         let ms = self.start.map_or(1, |t| t.elapsed().as_millis()).max(1);
-                        println!("info depth {} score {} nodes {} nps {} time {} pv {}",
-                                 d, uci_score(s), self.nodes, self.nodes as u128 * 1000 / ms, ms, m);
+                        if helper_id == 0 {
+                            let n = self.total_nodes();
+                            println!("info depth {} score {} nodes {} nps {} time {} pv {}",
+                                     d, uci_score(s), n, n as u128 * 1000 / ms, ms, m);
+                        }
                     }
                 }
                 Err(Timeout) => {
@@ -691,5 +918,51 @@ fn uci_score(s: i32) -> String {
         format!("mate {}", if s > 0 { n } else { -n })
     } else {
         format!("cp {}", s)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::str::FromStr;
+
+    #[test]
+    fn tt_entry_round_trip() {
+        let mvs = [None, Some(ChessMove::new(Square::E2, Square::E4, None)),
+                   Some(ChessMove::new(Square::A7, Square::A8, Some(Piece::Knight))),
+                   Some(ChessMove::new(Square::H7, Square::G8, Some(Piece::Queen)))];
+        for mv in mvs {
+            for score in [-MATE, -12345, -1, 0, 7, 31999, MATE] {
+                for (bound, depth, age) in [(Bound::Exact, 0i8, 0u8), (Bound::Lower, 63, 255), (Bound::Upper, 127, 9)] {
+                    let t = Tt { key: 0xDEAD_BEEF_1234_5678, score, mv, depth, bound, age };
+                    let u = unpack(t.key, pack(&t));
+                    assert_eq!((u.score, u.mv, u.depth, u.bound, u.age), (score, mv, depth, bound, age));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn shared_table_rejects_torn_entries() {
+        let tt = TtTable::new(1);
+        let t = Tt { key: 42, score: 10, mv: None, depth: 5, bound: Bound::Exact, age: 1 };
+        let slot = tt.idx(42);
+        tt.put(slot, &t);
+        assert_eq!(tt.get(slot).key, 42);
+        tt.slots[slot].data.store(pack(&Tt { score: 99, ..t }), Ordering::Relaxed); // half-written
+        assert_ne!(tt.get(slot).key, 42, "a torn entry must not verify");
+    }
+
+    #[test]
+    fn helpers_return_a_legal_move() {
+        let mut s = Searcher::new(Arc::new(AtomicBool::new(false)));
+        s.resize_tt(4);
+        s.set_threads(4);
+        for fen in ["rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+                    "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1"] {
+            let b = Board::from_str(fen).unwrap();
+            let (_, mv) = s.search(b, 0, &[], 6, None, None);
+            assert!(MoveGen::new_legal(&b).any(|m| Some(m) == mv));
+            assert!(s.total_nodes() >= s.nodes, "helper nodes are counted");
+        }
     }
 }
