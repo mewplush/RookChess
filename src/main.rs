@@ -1,6 +1,7 @@
 mod eval;
 mod nnue;
 mod search;
+mod tb;
 mod train;
 mod values;
 
@@ -73,9 +74,12 @@ fn parse_go(t: &[&str], white: bool, overhead: u64) -> (i32, Option<Duration>, O
         let (time, inc) = if white { (wt, wi) } else { (bt, bi) };
         match time {
             Some(tm) => {
+                // Reserve the per-move lag once from the clock, then split what is left.
+                // (Subtracting it from each move's slice made the search ~1 ms at low time.)
+                let avail = tm.saturating_sub(overhead);
                 let moves = mtg.unwrap_or(30).max(1);
-                let soft = (tm / moves + inc * 3 / 4).min(tm * 3 / 10).saturating_sub(overhead).max(1);
-                let hard = (soft * 3).min(tm * 6 / 10).saturating_sub(overhead).max(soft);
+                let soft = (avail / moves + inc * 3 / 4).min(avail * 3 / 10).max(1);
+                let hard = (soft * 3).min(avail * 35 / 100).max(soft);
                 (Some(soft), Some(hard))
             }
             None => (None, None),
@@ -128,7 +132,9 @@ fn main() {
     let stop = Arc::new(AtomicBool::new(false));
     let searcher = Arc::new(Mutex::new(Searcher::new(stop.clone())));
     let mut game = startpos();
-    let mut overhead: u64 = 30;
+    let mut overhead: u64 = 100;
+    let mut ponder_opt = false;
+    let ctl = searcher.lock().unwrap().ctl.clone();
 
     for line in io::stdin().lock().lines() {
         let Ok(line) = line else { break };
@@ -136,12 +142,14 @@ fn main() {
         match t.first().copied() {
             Some("uci") => {
                 let nnue_on = nnue::loaded().is_some();
-                println!("id name {}", if nnue_on { "RookChess-Rust v8-nnue" } else { "RookChess-Rust v8-hce" });
-                println!("id author MewPlush");
+                println!("id name {}", if nnue_on { "RookChess-Rust v7-nnue" } else { "RookChess-Rust v7-hce" });
+                println!("id author RookChess");
                 println!("info string {}", if nnue_on { "eval nnue" } else { "eval classical" });
                 println!("option name Hash type spin default 128 min 1 max 8192");
                 println!("option name Threads type spin default 1 min 1 max 64");
-                println!("option name Move Overhead type spin default 30 min 0 max 5000");
+                println!("option name Move Overhead type spin default 100 min 0 max 5000");
+                println!("option name Ponder type check default false");
+                println!("option name SyzygyPath type string default <empty>");
                 println!("uciok");
             }
             Some("isready") => println!("readyok"),
@@ -153,6 +161,17 @@ fn main() {
                     if ni < vi {
                         let name = t[ni + 1..vi].join(" ").to_lowercase();
                         let val = t.get(vi + 1).and_then(|x| x.parse::<usize>().ok());
+                        if name == "syzygypath" {
+                            let path = t[vi + 1..].join(" ");
+                            match tb::set_path(&path) {
+                                Ok(0) => println!("info string Syzygy: no tablebases loaded"),
+                                Ok(n) => println!("info string Syzygy: {n} table files found, up to {} pieces", tb::max_pieces()),
+                                Err(e) => println!("info string Syzygy: could not load tables ({e})"),
+                            }
+                        }
+                        if name == "ponder" {
+                            ponder_opt = t.get(vi + 1).map_or(false, |v| v.eq_ignore_ascii_case("true"));
+                        }
                         match (name.as_str(), val) {
                             ("hash", Some(mb)) => searcher.lock().unwrap().resize_tt(mb.min(8192)),
                             ("threads", Some(n)) => searcher.lock().unwrap().set_threads(n),
@@ -179,6 +198,15 @@ fn main() {
                 println!("info string v7 search soft {:?} hard {:?} max depth {}", soft, hard, depth);
                 let (pos, hist) = (game.pos, game.hist.clone());
                 let s = searcher.clone();
+                let ponder = t.contains(&"ponder");
+                ctl.hit_ns.store(0, Ordering::SeqCst);
+                ctl.soft_ms.store(if ponder { soft.map_or(0, |d| d.as_millis() as u64) } else { 0 }, Ordering::SeqCst);
+                // A ponderhit can land mid-iteration; cap that overrun at one normal slice (the ponder time was free).
+                let cap = match (soft, hard) { (Some(s), Some(h)) => h.min(s), (_, h) => h.unwrap_or_default() };
+                ctl.hard_ms.store(if ponder { cap.as_millis() as u64 } else { 0 }, Ordering::SeqCst);
+                ctl.pondering.store(ponder, Ordering::SeqCst);
+                let (soft, hard) = if ponder { (None, None) } else { (soft, hard) };
+                let (ctl2, stop2) = (ctl.clone(), stop.clone());
                 stop.store(false, Ordering::Relaxed);
                 // Big stack: the search is recursive.
                 thread::Builder::new()
@@ -186,13 +214,26 @@ fn main() {
                     .spawn(move || {
                         let mut s = s.lock().unwrap();
                         let (_, mv) = s.search(pos.b, pos.hm, &hist, depth, soft, hard);
-                        println!("bestmove {}", mv.map_or("0000".to_string(), |m| m.to_string()));
+                        // While pondering, UCI forbids answering until `ponderhit` or `stop`.
+                        while ctl2.pondering.load(Ordering::SeqCst) && !stop2.load(Ordering::Relaxed) {
+                            thread::sleep(Duration::from_millis(1));
+                        }
+                        let pm = if ponder_opt { mv.and_then(|m| s.ponder_move(&pos.b, m)) } else { None };
+                        match (mv, pm) {
+                            (Some(m), Some(p)) => println!("bestmove {m} ponder {p}"),
+                            (Some(m), None) => println!("bestmove {m}"),
+                            _ => println!("bestmove 0000"),
+                        }
                     })
                     .expect("failed to start search thread");
             }
             Some("bench") => {
                 let depth = t.get(1).and_then(|d| d.parse().ok()).unwrap_or(8);
                 run_bench(&searcher, depth);
+            }
+            Some("ponderhit") => {
+                ctl.hit_ns.store(search::now_ns(), Ordering::SeqCst);
+                ctl.pondering.store(false, Ordering::SeqCst);
             }
             Some("stop") => stop.store(true, Ordering::Relaxed),
             Some("quit") => {

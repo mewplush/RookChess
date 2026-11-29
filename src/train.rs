@@ -689,7 +689,7 @@ pub fn evalnet(args: &[String]) {
     let (Some(path), Some(net_path)) = (path, net_path) else { eprintln!("{USAGE}"); die("expected <positions.tsv> <nnue.bin>") };
     let net = Network::load(Path::new(&net_path)).unwrap_or_else(|e| die(&e));
     let (_, val, _) = load_samples(Path::new(&path), limit);
-    let n = val.len().min(20_000);
+    let n = val.len();
     let sc = validate(&net, &val[..n], lambda);
     println!("{} held-out positions: val loss {:.4}  mae {:.1} cp  sign {:.1}%", n, sc.loss, sc.mae, sc.sign * 100.0);
 }

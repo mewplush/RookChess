@@ -5,12 +5,38 @@ use chess::*;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use crate::tb;
 
 const HELPER_STACK: usize = 64 << 20;
+
+/// Shared between the UCI thread and every search thread, so `ponderhit` can turn
+/// an unlimited ponder search into a timed one without stopping it.
+#[derive(Default)]
+pub struct PonderCtl {
+    /// While true the search ignores the clock and only `stop` ends it.
+    pub pondering: AtomicBool,
+    /// When `ponderhit` arrived (ns since EPOCH, plus 1); 0 = not yet.
+    pub hit_ns: AtomicU64,
+    /// Time budget to apply from the `ponderhit` instant; 0 = unlimited.
+    pub soft_ms: AtomicU64,
+    pub hard_ms: AtomicU64,
+}
+
+static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+
+pub fn now_ns() -> u64 {
+    EPOCH.get_or_init(Instant::now).elapsed().as_nanos() as u64 + 1
+}
+
+fn instant_at(ns: u64) -> Instant {
+    *EPOCH.get_or_init(Instant::now) + Duration::from_nanos(ns.saturating_sub(1))
+}
 
 const INF: i32 = 1_000_000;
 const MAX_PLY: usize = 128;
 const MATE_BOUND: i32 = MATE - MAX_PLY as i32;
+/// Score of a tablebase win: above any evaluation, below every mate score.
+const TB_WIN: i32 = 30_000;
 const NO_EVAL: i32 = -INF;
 const HIST_MAX: i32 = 16384;
 const DEFAULT_HASH_MB: usize = 128;
@@ -233,6 +259,7 @@ fn pick(list: &mut [(i32, ChessMove)], i: usize) -> ChessMove {
 // ---------------------------------------------------------------- searcher
 
 pub struct Searcher {
+    pub ctl: Arc<PonderCtl>,
     tt: Arc<TtTable>,
     helpers: Vec<Searcher>,
     n_threads: usize,
@@ -276,6 +303,7 @@ impl Searcher {
             }
         }
         Searcher {
+            ctl: Arc::new(PonderCtl::default()),
             tt,
             helpers: Vec::new(),
             n_threads: 1,
@@ -312,6 +340,7 @@ impl Searcher {
         let mut h = Self::build(self.hstop.clone(), self.tt.clone());
         h.parent_stop = Some(self.stop.clone());
         h.total = self.total.clone();
+        h.ctl = self.ctl.clone();
         h
     }
 
@@ -429,7 +458,34 @@ impl Searcher {
     fn check_time(&self) -> Result<(), Timeout> {
         if self.stop.load(Ordering::Relaxed) { return Err(Timeout); }
         if let Some(p) = &self.parent_stop { if p.load(Ordering::Relaxed) { return Err(Timeout); } }
+        if self.ctl.pondering.load(Ordering::SeqCst) { return Ok(()); }
+        let hit = self.ctl.hit_ns.load(Ordering::SeqCst);
+        if hit != 0 {
+            let hard = self.ctl.hard_ms.load(Ordering::SeqCst);
+            if hard == 0 { return Ok(()); }
+            return if Instant::now() >= instant_at(hit) + Duration::from_millis(hard) { Err(Timeout) } else { Ok(()) };
+        }
         match self.deadline { Some(d) if Instant::now() >= d => Err(Timeout), _ => Ok(()) }
+    }
+
+    /// Soft budget and its start: the search's own while thinking normally, none while
+    /// pondering, and measured from the `ponderhit` once one has arrived.
+    fn eff_timing(&self, soft: Option<Duration>) -> (Option<Duration>, Option<Instant>) {
+        if self.ctl.pondering.load(Ordering::SeqCst) { return (None, None); }
+        let hit = self.ctl.hit_ns.load(Ordering::SeqCst);
+        if hit != 0 {
+            let ms = self.ctl.soft_ms.load(Ordering::SeqCst);
+            return if ms == 0 { (None, None) } else { (Some(Duration::from_millis(ms)), Some(instant_at(hit))) };
+        }
+        (soft, self.start)
+    }
+
+    /// The reply the table expects after `m`, for `bestmove .. ponder ..`.
+    pub fn ponder_move(&self, b: &Board, m: ChessMove) -> Option<ChessMove> {
+        let c = b.make_move_new(m);
+        let e = self.probe(c.get_hash())?;
+        let mv = e.mv?;
+        MoveGen::new_legal(&c).any(|x| x == mv).then_some(mv)
     }
     fn visit(&mut self) -> Result<(), Timeout> {
         self.nodes += 1;
@@ -621,6 +677,16 @@ impl Searcher {
 
         if !root {
             if !in_check && self.drawn(p) { return Ok(0); }
+            // Endgame tablebases are exact right after a capture or pawn move.
+            if p.hm == 0 && tb::max_pieces() > 0 {
+                if let Some(o) = tb::probe_wdl(&p.b) {
+                    return Ok(match o {
+                        tb::Outcome::Win => TB_WIN - ply as i32,
+                        tb::Outcome::Loss => -TB_WIN + ply as i32,
+                        tb::Outcome::Draw => 0,
+                    });
+                }
+            }
             // Mate distance pruning.
             alpha = alpha.max(-MATE + ply as i32);
             beta = beta.min(MATE - ply as i32 - 1);
@@ -695,7 +761,11 @@ impl Searcher {
                 self.check_time()?;
                 // Past the soft target with a verified best move: stop mid-iteration.
                 if i > 0 && self.iter_good {
-                    if let Some(sd) = self.soft_deadline {
+                    let sd = self.soft_deadline.or_else(|| {
+                        let (sf, st) = self.eff_timing(None);
+                        sf.zip(st).map(|(a, b)| b + a)
+                    });
+                    if let Some(sd) = sd {
                         if Instant::now() >= sd { return Err(Timeout); }
                     }
                 }
@@ -826,6 +896,16 @@ impl Searcher {
                     soft: Option<Duration>, hard: Option<Duration>, helper_id: usize) -> (i32, Option<ChessMove>) {
         let p = Pos { b, hm };
         let legal: Vec<ChessMove> = MoveGen::new_legal(&b).collect();
+        // Tablebase hit at the root: play the move with the best result, fewest moves to zero.
+        if helper_id == 0 {
+            if let Some((m, o)) = tb::root_move(&b, hm) {
+                if legal.contains(&m) {
+                    let score = match o { tb::Outcome::Win => TB_WIN, tb::Outcome::Loss => -TB_WIN, tb::Outcome::Draw => 0 };
+                    println!("info depth 1 score cp {score} nodes 0 pv {m} string tablebase");
+                    return (score, Some(m));
+                }
+            }
+        }
         if legal.is_empty() { return (if *b.checkers() != EMPTY { -MATE } else { 0 }, None); }
 
         self.hist = game_hist.to_vec();
@@ -853,13 +933,13 @@ impl Searcher {
             if helper_id > 0 && d > 1 && (d as usize + helper_id) % 3 == 0 { continue; }
             let mut f = 1.0;
             if d > 1 {
-                if let (Some(sf), Some(st)) = (soft, self.start) {
+                if let (Some(sf), Some(st)) = self.eff_timing(soft) {
                     f = match stable { 0 => 1.25, 1 => 1.0, 2 => 0.85, _ => 0.7 };
                     if fell { f *= 1.3; }
                     if st.elapsed().as_secs_f64() > sf.as_secs_f64() * f * 0.6 { break; }
                 }
             }
-            self.soft_deadline = match (soft, self.start) {
+            self.soft_deadline = match self.eff_timing(soft) {
                 (Some(sf), Some(st)) => Some(st + sf.mul_f64(f)),
                 _ => None,
             };
