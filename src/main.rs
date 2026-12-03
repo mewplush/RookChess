@@ -195,22 +195,68 @@ fn tb_bench(searcher: &Arc<Mutex<Searcher>>, depth: i32) {
     }).expect("failed to start tbbench thread").join().ok();
 }
 
-/// `bench [depth]`: fixed-depth search of a few positions, prints total nodes/time/nps.
+/// Number of leaf nodes reachable in `depth` plies.
+fn perft(b: &Board, depth: u32) -> u64 {
+    if depth == 0 { return 1; }
+    if depth == 1 { return MoveGen::new_legal(b).count() as u64; }
+    MoveGen::new_legal(b).map(|m| perft(&b.make_move_new(m), depth - 1)).sum()
+}
+
+/// Root move breakdown, in the order `perft` visits them.
+fn perft_detail(b: &Board, depth: u32) {
+    let mut total = 0u64;
+    let (mut caps, mut eps, mut castles, mut promos, mut checks, mut mates) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+    for m in MoveGen::new_legal(b) {
+        let c = b.make_move_new(m);
+        let n = perft(&c, depth.saturating_sub(1));
+        total += n;
+        if b.piece_on(m.get_dest()).is_some() { caps += n; }
+        if b.piece_on(m.get_source()) == Some(chess::Piece::Pawn)
+            && m.get_source().get_file() != m.get_dest().get_file()
+            && b.piece_on(m.get_dest()).is_none() { eps += n; }
+        if b.piece_on(m.get_source()) == Some(chess::Piece::King) {
+            let (sf, df) = (m.get_source().get_file().to_index(), m.get_dest().get_file().to_index());
+            if sf.abs_diff(df) == 2 { castles += n; }
+        }
+        if m.get_promotion().is_some() { promos += n; }
+        if *c.checkers() != chess::EMPTY {
+            checks += n;
+            if MoveGen::new_legal(&c).next().is_none() { mates += n; }
+        }
+    }
+    println!("perft depth {depth}: nodes {total}");
+    println!("  captures {caps}  ep {eps}  castles {castles}  promotions {promos}  checks {checks}  mates {mates}");
+}
+
+/// `bench [depth]`: fixed-depth search of a few positions. Prints the total
+/// node count and a signature (node counts plus best moves) so refactors can be
+/// verified node-for-node. Single-threaded and depth-limited, so deterministic.
 fn run_bench(searcher: &Arc<Mutex<Searcher>>, depth: i32) {
     let s = searcher.clone();
     thread::Builder::new()
         .stack_size(64 << 20)
         .spawn(move || {
             let mut s = s.lock().unwrap();
+            s.quiet = true;
             let (mut nodes, t0) = (0u64, Instant::now());
+            let mut sig = 0xcbf2_9ce4_8422_2325u64;
             for fen in BENCH_FENS {
                 let b = Board::from_str(fen).expect("bad bench FEN");
                 s.clear();
-                s.search(b, 0, &[], depth, None, None);
-                nodes += s.total_nodes();
+                let (_, mv) = s.search(b, 0, &[], depth, None, None);
+                let n = s.total_nodes();
+                nodes += n;
+                let mv_bits = mv.map_or(0u64, |m| {
+                    (m.get_source().to_index() as u64) << 6 | m.get_dest().to_index() as u64 | 0x1000
+                });
+                for v in [n, mv_bits] {
+                    sig ^= v;
+                    sig = sig.wrapping_mul(0x100_0000_01b3);
+                }
             }
             let ms = t0.elapsed().as_millis().max(1);
-            println!("bench depth {} nodes {} time {} ms nps {}", depth, nodes, ms, nodes as u128 * 1000 / ms);
+            println!("bench depth {} nodes {} signature {:016x} time {} ms nps {}",
+                     depth, nodes, sig, ms, nodes as u128 * 1000 / ms);
         })
         .expect("failed to start bench thread")
         .join()
@@ -222,6 +268,15 @@ fn main() {
     match args.first().map(String::as_str) {
         Some("train") => { train::train(&args[1..]); return; }
         Some("evalnet") => { train::evalnet(&args[1..]); return; }
+        // `rookchess perft <depth> [fen]`
+        Some("perft") => {
+            let depth = args.get(1).and_then(|x| x.parse().ok()).unwrap_or(4);
+            let fen = if args.len() > 2 { args[2..].join(" ") } else { "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1".to_string() };
+            let Ok(b) = Board::from_str(&fen) else { eprintln!("perft: bad FEN"); return };
+            if depth == 0 { println!("perft depth 0: nodes 1"); }
+            else { perft_detail(&b, depth); }
+            return;
+        }
         // `rookchess tbtest <syzygy folder> [positions]` and `rookchess tbbench <folder> [depth]`
         Some(cmd @ ("tbtest" | "tbbench")) => {
             let Some(path) = args.get(1) else { eprintln!("usage: rookchess {cmd} <syzygy folder> [n]"); return };
@@ -341,6 +396,11 @@ fn main() {
                 let depth = t.get(1).and_then(|d| d.parse().ok()).unwrap_or(8);
                 run_bench(&searcher, depth);
             }
+            Some("perft") => {
+                let depth = t.get(1).and_then(|d| d.parse().ok()).unwrap_or(4);
+                if depth == 0 { println!("perft depth 0: nodes 1"); }
+                else { perft_detail(&game.pos.b, depth); }
+            }
             Some("tbtest") => { tb::selftest(t.get(1).and_then(|v| v.parse().ok()).unwrap_or(300)); }
             Some("tbbench") => tb_bench(&searcher, t.get(1).and_then(|v| v.parse().ok()).unwrap_or(14)),
             Some("tbinfo") => println!("info string Syzygy: {}", if tb::max_pieces() > 0 { format!("loaded, up to {} pieces", tb::max_pieces()) } else { "not loaded".into() }),
@@ -355,5 +415,44 @@ fn main() {
             }
             _ => {} // setoption, debug, etc. are ignored
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p(fen: &str, d: u32) -> u64 {
+        perft(&Board::from_str(fen).unwrap(), d)
+    }
+
+    #[test]
+    fn perft_startpos() {
+        let f = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+        assert_eq!(p(f, 1), 20);
+        assert_eq!(p(f, 2), 400);
+        assert_eq!(p(f, 3), 8_902);
+        assert_eq!(p(f, 4), 197_281);
+    }
+
+    #[test]
+    fn perft_kiwipete() {
+        let f = "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1";
+        assert_eq!(p(f, 1), 48);
+        assert_eq!(p(f, 2), 2_039);
+        assert_eq!(p(f, 3), 97_862);
+    }
+
+    #[test]
+    fn perft_classic_suite() {
+        // Positions 3-6 of the standard perft suite.
+        let p3 = "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1";
+        assert_eq!((p(p3, 1), p(p3, 2), p(p3, 3), p(p3, 4)), (14, 191, 2_812, 43_238));
+        let p4 = "r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1";
+        assert_eq!((p(p4, 1), p(p4, 2), p(p4, 3)), (6, 264, 9_467));
+        let p5 = "rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1 8";
+        assert_eq!((p(p5, 1), p(p5, 2), p(p5, 3)), (44, 1_486, 62_379));
+        let p6 = "r4rk1/1pp1qppp/p1np1n2/2b1p1B1/2B1P1b1/P1NP1N2/1PP1QPPP/R4RK1 w - - 0 10";
+        assert_eq!((p(p6, 1), p(p6, 2), p(p6, 3)), (46, 2_079, 89_890));
     }
 }
