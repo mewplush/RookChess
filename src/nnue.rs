@@ -210,6 +210,7 @@ pub fn win_from_cp(cp: f32) -> f32 {
 }
 
 /// Inverse of [`win_from_cp`] for a logit `z = ln(p / (1-p))`.
+#[allow(dead_code)] // used by the trainer's checks and tests
 pub fn cp_from_logit(z: f32) -> f32 {
     z * 400.0 / std::f32::consts::LN_10
 }
