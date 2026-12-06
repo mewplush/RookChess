@@ -42,44 +42,328 @@ const HIST_MAX: i32 = 16384;
 const DEFAULT_HASH_MB: usize = 128;
 
 /// Search constants in one place so they can be tuned with SPSA without
-/// editing the search logic. The values are the current (untuned) ones.
-mod params {
-    pub const RAZOR_DEPTH: i32 = 2;
-    pub const RAZOR_MARGIN: i32 = 300;
-    pub const RFP_DEPTH: i32 = 8;
-    pub const RFP_MARGIN: i32 = 85;
-    pub const NMP_MIN_DEPTH: i32 = 3;
-    pub const NMP_BASE_RED: i32 = 3;
-    pub const NMP_DEPTH_DIV: i32 = 3;
-    pub const NMP_EVAL_DIV: i32 = 200;
-    pub const NMP_EVAL_MAX: i32 = 2;
-    pub const IIR_MIN_DEPTH: i32 = 4;
-    pub const LMP_BASE: i32 = 3;
-    pub const LMP_DEPTH: i32 = 7;
-    pub const LMP_IMPROVING_DIV: i32 = 2;
-    pub const FUTILITY_DEPTH: i32 = 6;
-    pub const FUTILITY_BASE: i32 = 90;
-    pub const FUTILITY_SLOPE: i32 = 90;
-    pub const SEE_QUIET_DEPTH: i32 = 8;
-    pub const SEE_QUIET_MARGIN: i32 = 25;
-    pub const SEE_CAPTURE_DEPTH: i32 = 6;
-    pub const SEE_CAPTURE_MARGIN: i32 = 80;
-    pub const SINGULAR_MIN_DEPTH: i32 = 8;
-    pub const SINGULAR_DEPTH_MARGIN: i32 = 3;
-    pub const SINGULAR_MARGIN: i32 = 2;
-    pub const SINGULAR_MULTI_MARGIN: i32 = 25;
-    pub const LMR_BASE: f64 = 0.75;
-    pub const LMR_DIV: f64 = 2.25;
-    pub const LMR_PV: i32 = 1;
-    pub const LMR_IMPROVING: i32 = 1;
-    pub const LMR_CHECK: i32 = 1;
-    pub const LMR_HIST_DIV: i32 = 8192;
-    pub const QS_FUTILITY: i32 = 200;
-    pub const ASPIRATION_DELTA: i32 = 18;
-    pub const ASPIRATION_MAX: i32 = 300;
-    pub const ASPIRATION_GROW: i32 = 2;
-    pub const ASPIRATION_GROW_ADD: i32 = 4;
-    pub const FALLING_MARGIN: i32 = 30;
+/// editing the search logic. Each knob is a clamped atomic: send
+/// `setoption name Params value name=value,name=value` to change a running
+/// engine, and the `params` UCI command dumps the current values.
+pub mod params {
+    use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
+
+    static RAZOR_DEPTH: AtomicI32 = AtomicI32::new(2);
+    static RAZOR_MARGIN: AtomicI32 = AtomicI32::new(300);
+    static RFP_DEPTH: AtomicI32 = AtomicI32::new(8);
+    static RFP_MARGIN: AtomicI32 = AtomicI32::new(85);
+    static NMP_MIN_DEPTH: AtomicI32 = AtomicI32::new(3);
+    static NMP_BASE_RED: AtomicI32 = AtomicI32::new(3);
+    static NMP_DEPTH_DIV: AtomicI32 = AtomicI32::new(3);
+    static NMP_EVAL_DIV: AtomicI32 = AtomicI32::new(200);
+    static NMP_EVAL_MAX: AtomicI32 = AtomicI32::new(2);
+    static IIR_MIN_DEPTH: AtomicI32 = AtomicI32::new(4);
+    static LMP_BASE: AtomicI32 = AtomicI32::new(3);
+    static LMP_DEPTH: AtomicI32 = AtomicI32::new(7);
+    static LMP_IMPROVING_DIV: AtomicI32 = AtomicI32::new(2);
+    static FUTILITY_DEPTH: AtomicI32 = AtomicI32::new(6);
+    static FUTILITY_BASE: AtomicI32 = AtomicI32::new(90);
+    static FUTILITY_SLOPE: AtomicI32 = AtomicI32::new(90);
+    static SEE_QUIET_DEPTH: AtomicI32 = AtomicI32::new(8);
+    static SEE_QUIET_MARGIN: AtomicI32 = AtomicI32::new(25);
+    static SEE_CAPTURE_DEPTH: AtomicI32 = AtomicI32::new(6);
+    static SEE_CAPTURE_MARGIN: AtomicI32 = AtomicI32::new(80);
+    static SINGULAR_MIN_DEPTH: AtomicI32 = AtomicI32::new(8);
+    static SINGULAR_DEPTH_MARGIN: AtomicI32 = AtomicI32::new(3);
+    static SINGULAR_MARGIN: AtomicI32 = AtomicI32::new(2);
+    static SINGULAR_MULTI_MARGIN: AtomicI32 = AtomicI32::new(25);
+    static LMR_PV: AtomicI32 = AtomicI32::new(1);
+    static LMR_IMPROVING: AtomicI32 = AtomicI32::new(1);
+    static LMR_CHECK: AtomicI32 = AtomicI32::new(1);
+    static LMR_HIST_DIV: AtomicI32 = AtomicI32::new(8192);
+    static QS_FUTILITY: AtomicI32 = AtomicI32::new(200);
+    static ASPIRATION_DELTA: AtomicI32 = AtomicI32::new(18);
+    static ASPIRATION_MAX: AtomicI32 = AtomicI32::new(300);
+    static ASPIRATION_GROW: AtomicI32 = AtomicI32::new(2);
+    static ASPIRATION_GROW_ADD: AtomicI32 = AtomicI32::new(4);
+    static FALLING_MARGIN: AtomicI32 = AtomicI32::new(30);
+
+    static LMR_BASE: AtomicU64 = AtomicU64::new((0.75f64).to_bits());
+    static LMR_DIV: AtomicU64 = AtomicU64::new((2.25f64).to_bits());
+
+    #[inline]
+    pub fn razor_depth() -> i32 { RAZOR_DEPTH.load(Ordering::Relaxed) }
+    #[inline]
+    pub fn razor_margin() -> i32 { RAZOR_MARGIN.load(Ordering::Relaxed) }
+    #[inline]
+    pub fn rfp_depth() -> i32 { RFP_DEPTH.load(Ordering::Relaxed) }
+    #[inline]
+    pub fn rfp_margin() -> i32 { RFP_MARGIN.load(Ordering::Relaxed) }
+    #[inline]
+    pub fn nmp_min_depth() -> i32 { NMP_MIN_DEPTH.load(Ordering::Relaxed) }
+    #[inline]
+    pub fn nmp_base_red() -> i32 { NMP_BASE_RED.load(Ordering::Relaxed) }
+    #[inline]
+    pub fn nmp_depth_div() -> i32 { NMP_DEPTH_DIV.load(Ordering::Relaxed) }
+    #[inline]
+    pub fn nmp_eval_div() -> i32 { NMP_EVAL_DIV.load(Ordering::Relaxed) }
+    #[inline]
+    pub fn nmp_eval_max() -> i32 { NMP_EVAL_MAX.load(Ordering::Relaxed) }
+    #[inline]
+    pub fn iir_min_depth() -> i32 { IIR_MIN_DEPTH.load(Ordering::Relaxed) }
+    #[inline]
+    pub fn lmp_base() -> i32 { LMP_BASE.load(Ordering::Relaxed) }
+    #[inline]
+    pub fn lmp_depth() -> i32 { LMP_DEPTH.load(Ordering::Relaxed) }
+    #[inline]
+    pub fn lmp_improving_div() -> i32 { LMP_IMPROVING_DIV.load(Ordering::Relaxed) }
+    #[inline]
+    pub fn futility_depth() -> i32 { FUTILITY_DEPTH.load(Ordering::Relaxed) }
+    #[inline]
+    pub fn futility_base() -> i32 { FUTILITY_BASE.load(Ordering::Relaxed) }
+    #[inline]
+    pub fn futility_slope() -> i32 { FUTILITY_SLOPE.load(Ordering::Relaxed) }
+    #[inline]
+    pub fn see_quiet_depth() -> i32 { SEE_QUIET_DEPTH.load(Ordering::Relaxed) }
+    #[inline]
+    pub fn see_quiet_margin() -> i32 { SEE_QUIET_MARGIN.load(Ordering::Relaxed) }
+    #[inline]
+    pub fn see_capture_depth() -> i32 { SEE_CAPTURE_DEPTH.load(Ordering::Relaxed) }
+    #[inline]
+    pub fn see_capture_margin() -> i32 { SEE_CAPTURE_MARGIN.load(Ordering::Relaxed) }
+    #[inline]
+    pub fn singular_min_depth() -> i32 { SINGULAR_MIN_DEPTH.load(Ordering::Relaxed) }
+    #[inline]
+    pub fn singular_depth_margin() -> i32 { SINGULAR_DEPTH_MARGIN.load(Ordering::Relaxed) }
+    #[inline]
+    pub fn singular_margin() -> i32 { SINGULAR_MARGIN.load(Ordering::Relaxed) }
+    #[inline]
+    pub fn singular_multi_margin() -> i32 { SINGULAR_MULTI_MARGIN.load(Ordering::Relaxed) }
+    #[inline]
+    pub fn lmr_pv() -> i32 { LMR_PV.load(Ordering::Relaxed) }
+    #[inline]
+    pub fn lmr_improving() -> i32 { LMR_IMPROVING.load(Ordering::Relaxed) }
+    #[inline]
+    pub fn lmr_check() -> i32 { LMR_CHECK.load(Ordering::Relaxed) }
+    #[inline]
+    pub fn lmr_hist_div() -> i32 { LMR_HIST_DIV.load(Ordering::Relaxed) }
+    #[inline]
+    pub fn qs_futility() -> i32 { QS_FUTILITY.load(Ordering::Relaxed) }
+    #[inline]
+    pub fn aspiration_delta() -> i32 { ASPIRATION_DELTA.load(Ordering::Relaxed) }
+    #[inline]
+    pub fn aspiration_max() -> i32 { ASPIRATION_MAX.load(Ordering::Relaxed) }
+    #[inline]
+    pub fn aspiration_grow() -> i32 { ASPIRATION_GROW.load(Ordering::Relaxed) }
+    #[inline]
+    pub fn aspiration_grow_add() -> i32 { ASPIRATION_GROW_ADD.load(Ordering::Relaxed) }
+    #[inline]
+    pub fn falling_margin() -> i32 { FALLING_MARGIN.load(Ordering::Relaxed) }
+
+    #[inline]
+    pub fn lmr_base() -> f64 { f64::from_bits(LMR_BASE.load(Ordering::Relaxed)) }
+    #[inline]
+    pub fn lmr_div() -> f64 { f64::from_bits(LMR_DIV.load(Ordering::Relaxed)) }
+
+    /// Sets one knob by its lower-case name, clamping to a sane range.
+    /// Returns false for an unknown name.
+    pub fn set(name: &str, value: f64) -> bool {
+        match name {
+            "razor_depth" => {
+                let v = value.round() as i64;
+                RAZOR_DEPTH.store(v.clamp(0, 10) as i32, Ordering::Relaxed);
+            }
+            "razor_margin" => {
+                let v = value.round() as i64;
+                RAZOR_MARGIN.store(v.clamp(0, 1000) as i32, Ordering::Relaxed);
+            }
+            "rfp_depth" => {
+                let v = value.round() as i64;
+                RFP_DEPTH.store(v.clamp(0, 20) as i32, Ordering::Relaxed);
+            }
+            "rfp_margin" => {
+                let v = value.round() as i64;
+                RFP_MARGIN.store(v.clamp(0, 500) as i32, Ordering::Relaxed);
+            }
+            "nmp_min_depth" => {
+                let v = value.round() as i64;
+                NMP_MIN_DEPTH.store(v.clamp(1, 10) as i32, Ordering::Relaxed);
+            }
+            "nmp_base_red" => {
+                let v = value.round() as i64;
+                NMP_BASE_RED.store(v.clamp(0, 10) as i32, Ordering::Relaxed);
+            }
+            "nmp_depth_div" => {
+                let v = value.round() as i64;
+                NMP_DEPTH_DIV.store(v.clamp(1, 10) as i32, Ordering::Relaxed);
+            }
+            "nmp_eval_div" => {
+                let v = value.round() as i64;
+                NMP_EVAL_DIV.store(v.clamp(10, 1000) as i32, Ordering::Relaxed);
+            }
+            "nmp_eval_max" => {
+                let v = value.round() as i64;
+                NMP_EVAL_MAX.store(v.clamp(0, 10) as i32, Ordering::Relaxed);
+            }
+            "iir_min_depth" => {
+                let v = value.round() as i64;
+                IIR_MIN_DEPTH.store(v.clamp(1, 20) as i32, Ordering::Relaxed);
+            }
+            "lmp_base" => {
+                let v = value.round() as i64;
+                LMP_BASE.store(v.clamp(0, 20) as i32, Ordering::Relaxed);
+            }
+            "lmp_depth" => {
+                let v = value.round() as i64;
+                LMP_DEPTH.store(v.clamp(1, 20) as i32, Ordering::Relaxed);
+            }
+            "lmp_improving_div" => {
+                let v = value.round() as i64;
+                LMP_IMPROVING_DIV.store(v.clamp(1, 10) as i32, Ordering::Relaxed);
+            }
+            "futility_depth" => {
+                let v = value.round() as i64;
+                FUTILITY_DEPTH.store(v.clamp(1, 20) as i32, Ordering::Relaxed);
+            }
+            "futility_base" => {
+                let v = value.round() as i64;
+                FUTILITY_BASE.store(v.clamp(0, 500) as i32, Ordering::Relaxed);
+            }
+            "futility_slope" => {
+                let v = value.round() as i64;
+                FUTILITY_SLOPE.store(v.clamp(0, 500) as i32, Ordering::Relaxed);
+            }
+            "see_quiet_depth" => {
+                let v = value.round() as i64;
+                SEE_QUIET_DEPTH.store(v.clamp(0, 20) as i32, Ordering::Relaxed);
+            }
+            "see_quiet_margin" => {
+                let v = value.round() as i64;
+                SEE_QUIET_MARGIN.store(v.clamp(0, 300) as i32, Ordering::Relaxed);
+            }
+            "see_capture_depth" => {
+                let v = value.round() as i64;
+                SEE_CAPTURE_DEPTH.store(v.clamp(0, 20) as i32, Ordering::Relaxed);
+            }
+            "see_capture_margin" => {
+                let v = value.round() as i64;
+                SEE_CAPTURE_MARGIN.store(v.clamp(0, 500) as i32, Ordering::Relaxed);
+            }
+            "singular_min_depth" => {
+                let v = value.round() as i64;
+                SINGULAR_MIN_DEPTH.store(v.clamp(1, 30) as i32, Ordering::Relaxed);
+            }
+            "singular_depth_margin" => {
+                let v = value.round() as i64;
+                SINGULAR_DEPTH_MARGIN.store(v.clamp(0, 10) as i32, Ordering::Relaxed);
+            }
+            "singular_margin" => {
+                let v = value.round() as i64;
+                SINGULAR_MARGIN.store(v.clamp(0, 10) as i32, Ordering::Relaxed);
+            }
+            "singular_multi_margin" => {
+                let v = value.round() as i64;
+                SINGULAR_MULTI_MARGIN.store(v.clamp(0, 200) as i32, Ordering::Relaxed);
+            }
+            "lmr_pv" => {
+                let v = value.round() as i64;
+                LMR_PV.store(v.clamp(0, 4) as i32, Ordering::Relaxed);
+            }
+            "lmr_improving" => {
+                let v = value.round() as i64;
+                LMR_IMPROVING.store(v.clamp(0, 4) as i32, Ordering::Relaxed);
+            }
+            "lmr_check" => {
+                let v = value.round() as i64;
+                LMR_CHECK.store(v.clamp(0, 4) as i32, Ordering::Relaxed);
+            }
+            "lmr_hist_div" => {
+                let v = value.round() as i64;
+                LMR_HIST_DIV.store(v.clamp(512, 65536) as i32, Ordering::Relaxed);
+            }
+            "qs_futility" => {
+                let v = value.round() as i64;
+                QS_FUTILITY.store(v.clamp(0, 1000) as i32, Ordering::Relaxed);
+            }
+            "aspiration_delta" => {
+                let v = value.round() as i64;
+                ASPIRATION_DELTA.store(v.clamp(5, 100) as i32, Ordering::Relaxed);
+            }
+            "aspiration_max" => {
+                let v = value.round() as i64;
+                ASPIRATION_MAX.store(v.clamp(50, 2000) as i32, Ordering::Relaxed);
+            }
+            "aspiration_grow" => {
+                let v = value.round() as i64;
+                ASPIRATION_GROW.store(v.clamp(1, 10) as i32, Ordering::Relaxed);
+            }
+            "aspiration_grow_add" => {
+                let v = value.round() as i64;
+                ASPIRATION_GROW_ADD.store(v.clamp(0, 20) as i32, Ordering::Relaxed);
+            }
+            "falling_margin" => {
+                let v = value.round() as i64;
+                FALLING_MARGIN.store(v.clamp(0, 200) as i32, Ordering::Relaxed);
+            }
+            "lmr_base" => {
+                LMR_BASE.store(value.clamp(0.0f64, 3.0f64).to_bits(), Ordering::Relaxed);
+            }
+            "lmr_div" => {
+                LMR_DIV.store(value.clamp(0.5f64, 6.0f64).to_bits(), Ordering::Relaxed);
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Current value of one knob, or None for an unknown name.
+    pub fn get(name: &str) -> Option<f64> {
+        match name {
+            "razor_depth" => Some(RAZOR_DEPTH.load(Ordering::Relaxed) as f64),
+            "razor_margin" => Some(RAZOR_MARGIN.load(Ordering::Relaxed) as f64),
+            "rfp_depth" => Some(RFP_DEPTH.load(Ordering::Relaxed) as f64),
+            "rfp_margin" => Some(RFP_MARGIN.load(Ordering::Relaxed) as f64),
+            "nmp_min_depth" => Some(NMP_MIN_DEPTH.load(Ordering::Relaxed) as f64),
+            "nmp_base_red" => Some(NMP_BASE_RED.load(Ordering::Relaxed) as f64),
+            "nmp_depth_div" => Some(NMP_DEPTH_DIV.load(Ordering::Relaxed) as f64),
+            "nmp_eval_div" => Some(NMP_EVAL_DIV.load(Ordering::Relaxed) as f64),
+            "nmp_eval_max" => Some(NMP_EVAL_MAX.load(Ordering::Relaxed) as f64),
+            "iir_min_depth" => Some(IIR_MIN_DEPTH.load(Ordering::Relaxed) as f64),
+            "lmp_base" => Some(LMP_BASE.load(Ordering::Relaxed) as f64),
+            "lmp_depth" => Some(LMP_DEPTH.load(Ordering::Relaxed) as f64),
+            "lmp_improving_div" => Some(LMP_IMPROVING_DIV.load(Ordering::Relaxed) as f64),
+            "futility_depth" => Some(FUTILITY_DEPTH.load(Ordering::Relaxed) as f64),
+            "futility_base" => Some(FUTILITY_BASE.load(Ordering::Relaxed) as f64),
+            "futility_slope" => Some(FUTILITY_SLOPE.load(Ordering::Relaxed) as f64),
+            "see_quiet_depth" => Some(SEE_QUIET_DEPTH.load(Ordering::Relaxed) as f64),
+            "see_quiet_margin" => Some(SEE_QUIET_MARGIN.load(Ordering::Relaxed) as f64),
+            "see_capture_depth" => Some(SEE_CAPTURE_DEPTH.load(Ordering::Relaxed) as f64),
+            "see_capture_margin" => Some(SEE_CAPTURE_MARGIN.load(Ordering::Relaxed) as f64),
+            "singular_min_depth" => Some(SINGULAR_MIN_DEPTH.load(Ordering::Relaxed) as f64),
+            "singular_depth_margin" => Some(SINGULAR_DEPTH_MARGIN.load(Ordering::Relaxed) as f64),
+            "singular_margin" => Some(SINGULAR_MARGIN.load(Ordering::Relaxed) as f64),
+            "singular_multi_margin" => Some(SINGULAR_MULTI_MARGIN.load(Ordering::Relaxed) as f64),
+            "lmr_base" => Some(f64::from_bits(LMR_BASE.load(Ordering::Relaxed))),
+            "lmr_div" => Some(f64::from_bits(LMR_DIV.load(Ordering::Relaxed))),
+            "lmr_pv" => Some(LMR_PV.load(Ordering::Relaxed) as f64),
+            "lmr_improving" => Some(LMR_IMPROVING.load(Ordering::Relaxed) as f64),
+            "lmr_check" => Some(LMR_CHECK.load(Ordering::Relaxed) as f64),
+            "lmr_hist_div" => Some(LMR_HIST_DIV.load(Ordering::Relaxed) as f64),
+            "qs_futility" => Some(QS_FUTILITY.load(Ordering::Relaxed) as f64),
+            "aspiration_delta" => Some(ASPIRATION_DELTA.load(Ordering::Relaxed) as f64),
+            "aspiration_max" => Some(ASPIRATION_MAX.load(Ordering::Relaxed) as f64),
+            "aspiration_grow" => Some(ASPIRATION_GROW.load(Ordering::Relaxed) as f64),
+            "aspiration_grow_add" => Some(ASPIRATION_GROW_ADD.load(Ordering::Relaxed) as f64),
+            "falling_margin" => Some(FALLING_MARGIN.load(Ordering::Relaxed) as f64),
+            _ => None,
+        }
+    }
+
+    pub fn names() -> &'static [&'static str] {
+        &[
+            "razor_depth", "razor_margin", "rfp_depth", "rfp_margin", "nmp_min_depth", "nmp_base_red",
+            "nmp_depth_div", "nmp_eval_div", "nmp_eval_max", "iir_min_depth", "lmp_base", "lmp_depth",
+            "lmp_improving_div", "futility_depth", "futility_base", "futility_slope", "see_quiet_depth", "see_quiet_margin",
+            "see_capture_depth", "see_capture_margin", "singular_min_depth", "singular_depth_margin", "singular_margin", "singular_multi_margin",
+            "lmr_base", "lmr_div", "lmr_pv", "lmr_improving", "lmr_check", "lmr_hist_div",
+            "qs_futility", "aspiration_delta", "aspiration_max", "aspiration_grow", "aspiration_grow_add", "falling_margin",
+        ]
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -344,8 +628,8 @@ impl Searcher {
         let mut lmr = vec![0i32; 64 * 64];
         for d in 1..64usize {
             for i in 1..64usize {
-                lmr[d * 64 + i] = (params::LMR_BASE
-                    + (d as f64).ln() * (i as f64).ln() / params::LMR_DIV) as i32;
+                lmr[d * 64 + i] = (params::lmr_base()
+                    + (d as f64).ln() * (i as f64).ln() / params::lmr_div()) as i32;
             }
         }
         Searcher {
@@ -679,7 +963,7 @@ impl Searcher {
                 if list[i].0 < 0 { break; }
                 if m.get_promotion().is_none() {
                     let victim = p.b.piece_on(m.get_dest()).map_or(VALUES[0], |x| VALUES[x.to_index()]);
-                    if stand + victim + params::QS_FUTILITY <= alpha { continue; }
+                    if stand + victim + params::qs_futility() <= alpha { continue; }
                 }
             }
             let c = p.child(m);
@@ -766,24 +1050,24 @@ impl Searcher {
 
         if !pv && !in_check && excl.is_none() && beta.abs() < MATE_BOUND {
             // Razoring.
-            if depth <= params::RAZOR_DEPTH && stat + params::RAZOR_MARGIN * depth < alpha {
+            if depth <= params::razor_depth() && stat + params::razor_margin() * depth < alpha {
                 let v = self.quiesce(p, alpha - 1, alpha, ply)?;
                 if v < alpha { return Ok(v); }
             }
             // Reverse futility pruning.
-            if depth <= params::RFP_DEPTH && stat - params::RFP_MARGIN * (depth - improving as i32) >= beta {
+            if depth <= params::rfp_depth() && stat - params::rfp_margin() * (depth - improving as i32) >= beta {
                 return Ok((stat + beta) / 2);
             }
             // Null-move pruning.
             let stm = p.b.side_to_move();
             let non_pawn = *p.b.color_combined(stm) & !(*p.b.pieces(Piece::Pawn) | *p.b.pieces(Piece::King));
-            if nul && depth >= params::NMP_MIN_DEPTH && stat >= beta && non_pawn != EMPTY {
+            if nul && depth >= params::nmp_min_depth() && stat >= beta && non_pawn != EMPTY {
                 if let Some(nb) = p.b.null_move() {
                     let np = Pos { b: nb, hm: p.hm + 1 };
                     self.note_null(ply);
                     self.prev[ply + 1] = None;
-                    let red = params::NMP_BASE_RED + depth / params::NMP_DEPTH_DIV
-                        + ((stat - beta) / params::NMP_EVAL_DIV).min(params::NMP_EVAL_MAX);
+                    let red = params::nmp_base_red() + depth / params::nmp_depth_div()
+                        + ((stat - beta) / params::nmp_eval_div()).min(params::nmp_eval_max());
                     self.hist.push(nb.get_hash());
                     let r = self.negamax(&np, depth - 1 - red, -beta, -beta + 1, ply + 1, false, None);
                     self.hist.pop();
@@ -794,7 +1078,7 @@ impl Searcher {
         }
 
         // Internal iterative reduction: no hash move, so search shallower.
-        if depth >= params::IIR_MIN_DEPTH && tt_mv.is_none() && excl.is_none() { depth -= 1; }
+        if depth >= params::iir_min_depth() && tt_mv.is_none() && excl.is_none() { depth -= 1; }
 
         self.gen(p, false, tt_mv, ply, list);
         if list.is_empty() { return Ok(if in_check { -MATE + ply as i32 } else { 0 }); }
@@ -804,8 +1088,8 @@ impl Searcher {
         let (mut best, mut best_mv) = (-INF, None);
         let mut searched = 0usize;
         quiets.clear();
-        let lmp_limit = ((params::LMP_BASE + depth * depth)
-            / (if improving { 1 } else { params::LMP_IMPROVING_DIV })) as usize;
+        let lmp_limit = ((params::lmp_base() + depth * depth)
+            / (if improving { 1 } else { params::lmp_improving_div() })) as usize;
 
         for i in 0..list.len() {
             let m = pick(list, i);
@@ -831,27 +1115,27 @@ impl Searcher {
             // Shallow-depth pruning (never before the first move has been searched).
             if !root && best > -MATE_BOUND && !in_check && !gives_check {
                 if quiet {
-                    if !pv && depth <= params::LMP_DEPTH && quiets.len() >= lmp_limit { continue; }
-                    if !pv && depth <= params::FUTILITY_DEPTH
-                        && stat + params::FUTILITY_BASE + params::FUTILITY_SLOPE * depth <= alpha { continue; }
-                    if depth <= params::SEE_QUIET_DEPTH
-                        && !see_ge(&p.b, m, -params::SEE_QUIET_MARGIN * depth * depth) { continue; }
-                } else if depth <= params::SEE_CAPTURE_DEPTH
-                    && !see_ge(&p.b, m, -params::SEE_CAPTURE_MARGIN * depth) {
+                    if !pv && depth <= params::lmp_depth() && quiets.len() >= lmp_limit { continue; }
+                    if !pv && depth <= params::futility_depth()
+                        && stat + params::futility_base() + params::futility_slope() * depth <= alpha { continue; }
+                    if depth <= params::see_quiet_depth()
+                        && !see_ge(&p.b, m, -params::see_quiet_margin() * depth * depth) { continue; }
+                } else if depth <= params::see_capture_depth()
+                    && !see_ge(&p.b, m, -params::see_capture_margin() * depth) {
                     continue;
                 }
             }
 
             // Singular extension: is the hash move much better than all alternatives?
             let mut ext = 0;
-            if !root && excl.is_none() && depth >= params::SINGULAR_MIN_DEPTH && Some(m) == tt_mv {
+            if !root && excl.is_none() && depth >= params::singular_min_depth() && Some(m) == tt_mv {
                 if let Some(e) = ent {
                     let ts = from_tt(e.score, ply);
-                    if e.bound != Bound::Upper && e.depth as i32 >= depth - params::SINGULAR_DEPTH_MARGIN && ts.abs() < MATE_BOUND {
-                        let sb = ts - params::SINGULAR_MARGIN * depth;
+                    if e.bound != Bound::Upper && e.depth as i32 >= depth - params::singular_depth_margin() && ts.abs() < MATE_BOUND {
+                        let sb = ts - params::singular_margin() * depth;
                         let sv = self.negamax(p, (depth - 1) / 2, sb - 1, sb, ply, false, Some(m))?;
                         if sv < sb {
-                            ext = if !pv && sv < sb - params::SINGULAR_MULTI_MARGIN { 2 } else { 1 };
+                            ext = if !pv && sv < sb - params::singular_multi_margin() { 2 } else { 1 };
                         } else if sb >= beta {
                             return Ok(sb);
                         } else if ts >= beta {
@@ -873,10 +1157,10 @@ impl Searcher {
                 if depth >= 3 && quiet {
                     let hs = self.history[Self::hidx(stm, m)];
                     red = self.lmr[(depth.min(63) as usize) * 64 + searched.min(63)];
-                    if pv { red -= params::LMR_PV; }
-                    if !improving { red += params::LMR_IMPROVING; }
-                    if gives_check { red -= params::LMR_CHECK; }
-                    red -= hs / params::LMR_HIST_DIV;
+                    if pv { red -= params::lmr_pv(); }
+                    if !improving { red += params::lmr_improving(); }
+                    if gives_check { red -= params::lmr_check(); }
+                    red -= hs / params::lmr_hist_div();
                     red = red.max(0).min((new_depth - 1).max(0));
                 }
                 r = self.negamax(&c, new_depth - red, -alpha - 1, -alpha, ply + 1, true, None);
@@ -1002,7 +1286,7 @@ impl Searcher {
                 (Some(sf), Some(st)) => Some(st + sf.mul_f64(f)),
                 _ => None,
             };
-            let mut delta = params::ASPIRATION_DELTA;
+            let mut delta = params::aspiration_delta();
             let (mut alpha, mut beta) = if d >= 5 { (prev - delta, prev + delta) } else { (-INF, INF) };
             let res = loop {
                 self.iter_move = None;
@@ -1011,12 +1295,12 @@ impl Searcher {
                 match r {
                     Ok(s) if s <= alpha && alpha > -INF => {
                         beta = (alpha + beta) / 2;
-                        alpha = if delta > params::ASPIRATION_MAX { -INF } else { (s - delta).max(-INF) };
-                        delta += delta / params::ASPIRATION_GROW + params::ASPIRATION_GROW_ADD;
+                        alpha = if delta > params::aspiration_max() { -INF } else { (s - delta).max(-INF) };
+                        delta += delta / params::aspiration_grow() + params::aspiration_grow_add();
                     }
                     Ok(s) if s >= beta && beta < INF => {
-                        beta = if delta > params::ASPIRATION_MAX { INF } else { (s + delta).min(INF) };
-                        delta += delta / params::ASPIRATION_GROW + params::ASPIRATION_GROW_ADD;
+                        beta = if delta > params::aspiration_max() { INF } else { (s + delta).min(INF) };
+                        delta += delta / params::aspiration_grow() + params::aspiration_grow_add();
                     }
                     other => break other,
                 }
@@ -1026,7 +1310,7 @@ impl Searcher {
                     if let Some(m) = self.iter_move {
                         stable = if Some(m) == last_move { stable + 1 } else { 0 };
                         last_move = Some(m);
-                        fell = d > 1 && s < prev - params::FALLING_MARGIN;
+                        fell = d > 1 && s < prev - params::falling_margin();
                         best_score = s; prev = s; best_move = Some(m); self.completed_depth = d;
                         let ms = self.start.map_or(1, |t| t.elapsed().as_millis()).max(1);
                         if helper_id == 0 && !self.quiet {

@@ -332,6 +332,7 @@ fn main() {
                 println!("option name BookMinWeight type spin default 1 min 0 max 65535");
                 println!("option name BookBestMove type check default false");
                 println!("option name BookPgnPlies type spin default 24 min 1 max 200");
+                println!("option name Params type string default <empty>");
                 println!("uciok");
             }
             Some("isready") => println!("readyok"),
@@ -355,6 +356,16 @@ fn main() {
                         }
                         // Opening book: BookFile takes one or more .bin/.pgn files or folders.
                         let flag = t.get(vi + 1).map_or(false, |v| v.eq_ignore_ascii_case("true"));
+                        if name == "params" {
+                            // SPSA knobs: "name=value,name=value". Unknown names are ignored.
+                            for item in t[vi + 1..].join(" ").split(',') {
+                                if let Some((k, v)) = item.split_once('=') {
+                                    if let Ok(v) = v.trim().parse::<f64>() {
+                                        search::params::set(k.trim(), v);
+                                    }
+                                }
+                            }
+                        }
                         match name.as_str() {
                             "bookfile" => {
                                 let path = t[vi + 1..].join(" ");
@@ -378,6 +389,13 @@ fn main() {
                             ("move overhead", Some(ms)) => overhead = ms.min(5000) as u64,
                             _ => {}
                         }
+                    }
+                }
+            }
+            Some("params") => {
+                for name in search::params::names() {
+                    if let Some(v) = search::params::get(name) {
+                        println!("info string param {name} {v}");
                     }
                 }
             }
