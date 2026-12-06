@@ -41,6 +41,47 @@ const NO_EVAL: i32 = -INF;
 const HIST_MAX: i32 = 16384;
 const DEFAULT_HASH_MB: usize = 128;
 
+/// Search constants in one place so they can be tuned with SPSA without
+/// editing the search logic. The values are the current (untuned) ones.
+mod params {
+    pub const RAZOR_DEPTH: i32 = 2;
+    pub const RAZOR_MARGIN: i32 = 300;
+    pub const RFP_DEPTH: i32 = 8;
+    pub const RFP_MARGIN: i32 = 85;
+    pub const NMP_MIN_DEPTH: i32 = 3;
+    pub const NMP_BASE_RED: i32 = 3;
+    pub const NMP_DEPTH_DIV: i32 = 3;
+    pub const NMP_EVAL_DIV: i32 = 200;
+    pub const NMP_EVAL_MAX: i32 = 2;
+    pub const IIR_MIN_DEPTH: i32 = 4;
+    pub const LMP_BASE: i32 = 3;
+    pub const LMP_DEPTH: i32 = 7;
+    pub const LMP_IMPROVING_DIV: i32 = 2;
+    pub const FUTILITY_DEPTH: i32 = 6;
+    pub const FUTILITY_BASE: i32 = 90;
+    pub const FUTILITY_SLOPE: i32 = 90;
+    pub const SEE_QUIET_DEPTH: i32 = 8;
+    pub const SEE_QUIET_MARGIN: i32 = 25;
+    pub const SEE_CAPTURE_DEPTH: i32 = 6;
+    pub const SEE_CAPTURE_MARGIN: i32 = 80;
+    pub const SINGULAR_MIN_DEPTH: i32 = 8;
+    pub const SINGULAR_DEPTH_MARGIN: i32 = 3;
+    pub const SINGULAR_MARGIN: i32 = 2;
+    pub const SINGULAR_MULTI_MARGIN: i32 = 25;
+    pub const LMR_BASE: f64 = 0.75;
+    pub const LMR_DIV: f64 = 2.25;
+    pub const LMR_PV: i32 = 1;
+    pub const LMR_IMPROVING: i32 = 1;
+    pub const LMR_CHECK: i32 = 1;
+    pub const LMR_HIST_DIV: i32 = 8192;
+    pub const QS_FUTILITY: i32 = 200;
+    pub const ASPIRATION_DELTA: i32 = 18;
+    pub const ASPIRATION_MAX: i32 = 300;
+    pub const ASPIRATION_GROW: i32 = 2;
+    pub const ASPIRATION_GROW_ADD: i32 = 4;
+    pub const FALLING_MARGIN: i32 = 30;
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Bound { Exact, Lower, Upper }
 
@@ -281,6 +322,8 @@ pub struct Searcher {
     root_idx: i64,
     pub nodes: u64,
     pub completed_depth: i32,
+    /// Deepest ply reached on a PV node in the current iteration (reported as `seldepth`).
+    pub seldepth: i32,
     deadline: Option<Instant>,
     iter_move: Option<ChessMove>,
     iter_good: bool, // iter_move beat the window's lower bound, so it is safe to play if time runs out
@@ -301,7 +344,8 @@ impl Searcher {
         let mut lmr = vec![0i32; 64 * 64];
         for d in 1..64usize {
             for i in 1..64usize {
-                lmr[d * 64 + i] = (0.75 + (d as f64).ln() * (i as f64).ln() / 2.25) as i32;
+                lmr[d * 64 + i] = (params::LMR_BASE
+                    + (d as f64).ln() * (i as f64).ln() / params::LMR_DIV) as i32;
             }
         }
         Searcher {
@@ -309,7 +353,7 @@ impl Searcher {
             ctl: Arc::new(PonderCtl::default()),
             tt,
             helpers: Vec::new(),
-            n_threads: 1,
+            n_threads: 4,
             hstop: Arc::new(AtomicBool::new(false)),
             parent_stop: None,
             total: Arc::new(AtomicU64::new(0)),
@@ -325,7 +369,7 @@ impl Searcher {
             hist: Vec::new(),
             root_idx: 0,
             nodes: 0,
-            completed_depth: 0,
+            completed_depth: 0, seldepth: 0,
             deadline: None,
             iter_move: None,
             iter_good: false,
@@ -350,6 +394,8 @@ impl Searcher {
     fn rebuild_helpers(&mut self) {
         self.helpers = (1..self.n_threads).map(|_| self.helper()).collect();
     }
+
+    pub fn threads(&self) -> usize { self.n_threads }
 
     /// Total search threads, including the one that picks the move.
     pub fn set_threads(&mut self, n: usize) {
@@ -595,6 +641,7 @@ impl Searcher {
     fn qs(&mut self, p: &Pos, mut alpha: i32, beta: i32, ply: usize, list: &mut MoveBuf) -> R {
         self.visit()?;
         if ply >= MAX_PLY - 1 { return Ok(self.eval(&p.b, p.hm, ply)); }
+        if beta - alpha > 1 && self.seldepth < ply as i32 + 1 { self.seldepth = ply as i32 + 1; }
         let in_check = *p.b.checkers() != EMPTY;
         let a0 = alpha;
         let key = p.b.get_hash();
@@ -632,7 +679,7 @@ impl Searcher {
                 if list[i].0 < 0 { break; }
                 if m.get_promotion().is_none() {
                     let victim = p.b.piece_on(m.get_dest()).map_or(VALUES[0], |x| VALUES[x.to_index()]);
-                    if stand + victim + 200 <= alpha { continue; }
+                    if stand + victim + params::QS_FUTILITY <= alpha { continue; }
                 }
             }
             let c = p.child(m);
@@ -674,6 +721,7 @@ impl Searcher {
         if ply >= MAX_PLY - 1 { return Ok(self.eval(&p.b, p.hm, ply)); }
         let root = ply == 0;
         let pv = beta - alpha > 1;
+        if pv && self.seldepth < ply as i32 + 1 { self.seldepth = ply as i32 + 1; }
         let in_check = *p.b.checkers() != EMPTY;
         if in_check { depth += 1; }
         if depth <= 0 { return self.quiesce(p, alpha, beta, ply); }
@@ -718,23 +766,24 @@ impl Searcher {
 
         if !pv && !in_check && excl.is_none() && beta.abs() < MATE_BOUND {
             // Razoring.
-            if depth <= 2 && stat + 300 * depth < alpha {
+            if depth <= params::RAZOR_DEPTH && stat + params::RAZOR_MARGIN * depth < alpha {
                 let v = self.quiesce(p, alpha - 1, alpha, ply)?;
                 if v < alpha { return Ok(v); }
             }
             // Reverse futility pruning.
-            if depth <= 8 && stat - 85 * (depth - improving as i32) >= beta {
+            if depth <= params::RFP_DEPTH && stat - params::RFP_MARGIN * (depth - improving as i32) >= beta {
                 return Ok((stat + beta) / 2);
             }
             // Null-move pruning.
             let stm = p.b.side_to_move();
             let non_pawn = *p.b.color_combined(stm) & !(*p.b.pieces(Piece::Pawn) | *p.b.pieces(Piece::King));
-            if nul && depth >= 3 && stat >= beta && non_pawn != EMPTY {
+            if nul && depth >= params::NMP_MIN_DEPTH && stat >= beta && non_pawn != EMPTY {
                 if let Some(nb) = p.b.null_move() {
                     let np = Pos { b: nb, hm: p.hm + 1 };
                     self.note_null(ply);
                     self.prev[ply + 1] = None;
-                    let red = 3 + depth / 3 + ((stat - beta) / 200).min(2);
+                    let red = params::NMP_BASE_RED + depth / params::NMP_DEPTH_DIV
+                        + ((stat - beta) / params::NMP_EVAL_DIV).min(params::NMP_EVAL_MAX);
                     self.hist.push(nb.get_hash());
                     let r = self.negamax(&np, depth - 1 - red, -beta, -beta + 1, ply + 1, false, None);
                     self.hist.pop();
@@ -745,7 +794,7 @@ impl Searcher {
         }
 
         // Internal iterative reduction: no hash move, so search shallower.
-        if depth >= 4 && tt_mv.is_none() && excl.is_none() { depth -= 1; }
+        if depth >= params::IIR_MIN_DEPTH && tt_mv.is_none() && excl.is_none() { depth -= 1; }
 
         self.gen(p, false, tt_mv, ply, list);
         if list.is_empty() { return Ok(if in_check { -MATE + ply as i32 } else { 0 }); }
@@ -755,7 +804,8 @@ impl Searcher {
         let (mut best, mut best_mv) = (-INF, None);
         let mut searched = 0usize;
         quiets.clear();
-        let lmp_limit = ((3 + depth * depth) / (if improving { 1 } else { 2 })) as usize;
+        let lmp_limit = ((params::LMP_BASE + depth * depth)
+            / (if improving { 1 } else { params::LMP_IMPROVING_DIV })) as usize;
 
         for i in 0..list.len() {
             let m = pick(list, i);
@@ -781,24 +831,27 @@ impl Searcher {
             // Shallow-depth pruning (never before the first move has been searched).
             if !root && best > -MATE_BOUND && !in_check && !gives_check {
                 if quiet {
-                    if !pv && depth <= 7 && quiets.len() >= lmp_limit { continue; }
-                    if !pv && depth <= 6 && stat + 90 + 90 * depth <= alpha { continue; }
-                    if depth <= 8 && !see_ge(&p.b, m, -25 * depth * depth) { continue; }
-                } else if depth <= 6 && !see_ge(&p.b, m, -80 * depth) {
+                    if !pv && depth <= params::LMP_DEPTH && quiets.len() >= lmp_limit { continue; }
+                    if !pv && depth <= params::FUTILITY_DEPTH
+                        && stat + params::FUTILITY_BASE + params::FUTILITY_SLOPE * depth <= alpha { continue; }
+                    if depth <= params::SEE_QUIET_DEPTH
+                        && !see_ge(&p.b, m, -params::SEE_QUIET_MARGIN * depth * depth) { continue; }
+                } else if depth <= params::SEE_CAPTURE_DEPTH
+                    && !see_ge(&p.b, m, -params::SEE_CAPTURE_MARGIN * depth) {
                     continue;
                 }
             }
 
             // Singular extension: is the hash move much better than all alternatives?
             let mut ext = 0;
-            if !root && excl.is_none() && depth >= 8 && Some(m) == tt_mv {
+            if !root && excl.is_none() && depth >= params::SINGULAR_MIN_DEPTH && Some(m) == tt_mv {
                 if let Some(e) = ent {
                     let ts = from_tt(e.score, ply);
-                    if e.bound != Bound::Upper && e.depth as i32 >= depth - 3 && ts.abs() < MATE_BOUND {
-                        let sb = ts - 2 * depth;
+                    if e.bound != Bound::Upper && e.depth as i32 >= depth - params::SINGULAR_DEPTH_MARGIN && ts.abs() < MATE_BOUND {
+                        let sb = ts - params::SINGULAR_MARGIN * depth;
                         let sv = self.negamax(p, (depth - 1) / 2, sb - 1, sb, ply, false, Some(m))?;
                         if sv < sb {
-                            ext = if !pv && sv < sb - 25 { 2 } else { 1 };
+                            ext = if !pv && sv < sb - params::SINGULAR_MULTI_MARGIN { 2 } else { 1 };
                         } else if sb >= beta {
                             return Ok(sb);
                         } else if ts >= beta {
@@ -820,10 +873,10 @@ impl Searcher {
                 if depth >= 3 && quiet {
                     let hs = self.history[Self::hidx(stm, m)];
                     red = self.lmr[(depth.min(63) as usize) * 64 + searched.min(63)];
-                    if pv { red -= 1; }
-                    if !improving { red += 1; }
-                    if gives_check { red -= 1; }
-                    red -= hs / 8192;
+                    if pv { red -= params::LMR_PV; }
+                    if !improving { red += params::LMR_IMPROVING; }
+                    if gives_check { red -= params::LMR_CHECK; }
+                    red -= hs / params::LMR_HIST_DIV;
                     red = red.max(0).min((new_depth - 1).max(0));
                 }
                 r = self.negamax(&c, new_depth - red, -alpha - 1, -alpha, ply + 1, true, None);
@@ -933,6 +986,7 @@ impl Searcher {
         let (mut stable, mut last_move, mut fell) = (0, None, false);
 
         for d in 1..=max_depth {
+            self.seldepth = 0;
             if self.check_time().is_err() { break; }
             // Helpers skip different depths so the threads do not all repeat one iteration.
             if helper_id > 0 && d > 1 && (d as usize + helper_id) % 3 == 0 { continue; }
@@ -948,7 +1002,7 @@ impl Searcher {
                 (Some(sf), Some(st)) => Some(st + sf.mul_f64(f)),
                 _ => None,
             };
-            let mut delta = 18;
+            let mut delta = params::ASPIRATION_DELTA;
             let (mut alpha, mut beta) = if d >= 5 { (prev - delta, prev + delta) } else { (-INF, INF) };
             let res = loop {
                 self.iter_move = None;
@@ -957,12 +1011,12 @@ impl Searcher {
                 match r {
                     Ok(s) if s <= alpha && alpha > -INF => {
                         beta = (alpha + beta) / 2;
-                        alpha = if delta > 300 { -INF } else { (s - delta).max(-INF) };
-                        delta += delta / 2 + 4;
+                        alpha = if delta > params::ASPIRATION_MAX { -INF } else { (s - delta).max(-INF) };
+                        delta += delta / params::ASPIRATION_GROW + params::ASPIRATION_GROW_ADD;
                     }
                     Ok(s) if s >= beta && beta < INF => {
-                        beta = if delta > 300 { INF } else { (s + delta).min(INF) };
-                        delta += delta / 2 + 4;
+                        beta = if delta > params::ASPIRATION_MAX { INF } else { (s + delta).min(INF) };
+                        delta += delta / params::ASPIRATION_GROW + params::ASPIRATION_GROW_ADD;
                     }
                     other => break other,
                 }
@@ -972,13 +1026,13 @@ impl Searcher {
                     if let Some(m) = self.iter_move {
                         stable = if Some(m) == last_move { stable + 1 } else { 0 };
                         last_move = Some(m);
-                        fell = d > 1 && s < prev - 30;
+                        fell = d > 1 && s < prev - params::FALLING_MARGIN;
                         best_score = s; prev = s; best_move = Some(m); self.completed_depth = d;
                         let ms = self.start.map_or(1, |t| t.elapsed().as_millis()).max(1);
                         if helper_id == 0 && !self.quiet {
                             let n = self.total_nodes();
-                            println!("info depth {} score {} nodes {} nps {} time {} pv {}",
-                                     d, uci_score(s), n, n as u128 * 1000 / ms, ms, m);
+                            println!("info depth {} seldepth {} score {} nodes {} nps {} time {} pv {}",
+                                     d, self.seldepth.max(d), uci_score(s), n, n as u128 * 1000 / ms, ms, m);
                         }
                     }
                 }

@@ -17,8 +17,13 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-pub const H: usize = 128;
+/// Accumulator width per perspective. Stockfish-style pairwise product: the two halves
+/// of each accumulator are clipped and multiplied, so each side feeds H/2 inputs to L1.
+pub const H: usize = 256;
+pub const L1IN: usize = H;
 pub const L2: usize = 32;
+/// Second hidden layer (shared across output buckets).
+pub const L3: usize = 16;
 pub const PS: usize = 11;
 /// Output weight sets, chosen by how many pieces are on the board.
 pub const OB: usize = 8;
@@ -29,18 +34,23 @@ pub const FACT: usize = PS * 64;
 pub const QA: i32 = 255;
 pub const QB: i32 = 64;
 pub const L2_SCALE: i32 = 1024;
+/// Scale of PSQT values: same units as the final pre-sigmoid numerator.
+pub const PSQ_SCALE: i32 = QB * L2_SCALE;
 pub const CP_CLAMP: i32 = 1500;
 
-const MAGIC: [u8; 8] = *b"RKNUE2\0\0";
+const MAGIC: [u8; 8] = *b"RKNUE4\0\0";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Acc {
     white: [i16; H],
     black: [i16; H],
+    /// Per-feature material-style scores (one per output bucket), PSQ_SCALE units.
+    psq_w: [i32; OB],
+    psq_b: [i32; OB],
 }
 
 impl Acc {
-    pub const ZERO: Self = Self { white: [0; H], black: [0; H] };
+    pub const ZERO: Self = Self { white: [0; H], black: [0; H], psq_w: [0; OB], psq_b: [0; OB] };
 }
 
 #[derive(Clone, Copy)]
@@ -95,14 +105,30 @@ pub struct Network {
     l1_bias: [i32; L2],
     l1p: Box<[i16]>, // l1 regrouped in input pairs for the AVX2 path
     l1: Box<[i16]>,
+    l3_bias: [i32; L3],
+    l3: Box<[i16]>, // L2 x L3, [input][output]
     l2_bias: [i32; OB],
-    l2: [[i32; L2]; OB],
+    l2: [[i32; L3]; OB], // output weights per bucket
+    psqt: Box<[i32]>, // INPUTS x OB
+}
+
+/// A saved net in the trainer's float units (see `Network::export_floats`).
+pub(crate) struct Export {
+    pub ft_bias: Vec<f32>,
+    pub ft: Vec<f32>,
+    pub l1_bias: Vec<f32>,
+    pub l1: Vec<f32>,
+    pub l3_bias: Vec<f32>,
+    pub l3: Vec<f32>,
+    pub l2_bias: Vec<f32>,
+    pub l2: Vec<f32>,
+    pub psq: Vec<f32>,
 }
 
 /// Regroups `l1` as [input pair][output][2] so one `madd` handles two inputs for eight outputs.
 fn interleave_l1(l1: &[i16]) -> Box<[i16]> {
     let mut out = vec![0i16; l1.len()];
-    for jp in 0..H {
+    for jp in 0..L1IN / 2 {
         for n in 0..L2 {
             for t in 0..2 {
                 out[(jp * L2 + n) * 2 + t] = l1[(2 * jp + t) * L2 + n];
@@ -194,6 +220,13 @@ fn edits(before: &Board, mv: ChessMove) -> Edits {
     e
 }
 
+/// Pairwise product of two clipped accumulator lanes, rescaled to 0..=QA (rounded).
+#[inline(always)]
+fn pair(a: i16, b: i16) -> i16 {
+    let p = a.clamp(0, QA as i16) as u32 * b.clamp(0, QA as i16) as u32;
+    (((p + 127) * 257) >> 16) as i16
+}
+
 #[inline]
 fn rdiv(x: i32, d: i32) -> i32 {
     if x >= 0 { (x + d / 2) / d } else { (x - d / 2) / d }
@@ -224,14 +257,17 @@ fn q_i32(x: f32) -> i32 {
     if v >= i32::MAX as f32 { i32::MAX } else if v <= i32::MIN as f32 { i32::MIN } else { v as i32 }
 }
 
-/// `l2` is `OB * L2` floats (bucket-major) and `l2_bias` has `OB` entries.
-pub(crate) fn quantize(ft: &[f32], ft_bias: &[f32], l1: &[f32], l1_bias: &[f32], l2: &[f32], l2_bias: &[f32]) -> Network {
+/// `l3` is `L2 * L3` ([input][output]), `l2` is `OB * L3` (bucket-major), `psq` is `INPUTS * OB`.
+pub(crate) fn quantize(ft: &[f32], ft_bias: &[f32], l1: &[f32], l1_bias: &[f32], l3: &[f32], l3_bias: &[f32], l2: &[f32], l2_bias: &[f32], psq: &[f32]) -> Network {
     assert_eq!(ft.len(), INPUTS * H);
     assert_eq!(ft_bias.len(), H);
-    assert_eq!(l1.len(), 2 * H * L2);
+    assert_eq!(l1.len(), L1IN * L2);
     assert_eq!(l1_bias.len(), L2);
-    assert_eq!(l2.len(), OB * L2);
+    assert_eq!(l3.len(), L2 * L3);
+    assert_eq!(l3_bias.len(), L3);
+    assert_eq!(l2.len(), OB * L3);
     assert_eq!(l2_bias.len(), OB);
+    assert_eq!(psq.len(), INPUTS * OB);
     let mut ft_q = vec![0i16; ft.len()];
     for (o, w) in ft_q.iter_mut().zip(ft) { *o = q_i16(*w, QA as f32); }
     let mut bias = [0i16; H];
@@ -240,46 +276,60 @@ pub(crate) fn quantize(ft: &[f32], ft_bias: &[f32], l1: &[f32], l1_bias: &[f32],
     for (o, w) in l1_q.iter_mut().zip(l1) { *o = q_i16(*w, QB as f32); }
     let mut l1b = [0i32; L2];
     for i in 0..L2 { l1b[i] = q_i32(l1_bias[i] * QB as f32); }
-    let mut l2w = [[0i32; L2]; OB];
+    let mut l3_q = vec![0i16; l3.len()];
+    for (o, w) in l3_q.iter_mut().zip(l3) { *o = q_i16(*w, QB as f32); }
+    let mut l3b = [0i32; L3];
+    for i in 0..L3 { l3b[i] = q_i32(l3_bias[i] * QB as f32); }
+    let mut l2w = [[0i32; L3]; OB];
     let mut l2b = [0i32; OB];
     for b in 0..OB {
-        for i in 0..L2 { l2w[b][i] = q_i32(l2[b * L2 + i] * L2_SCALE as f32); }
+        for i in 0..L3 { l2w[b][i] = q_i32(l2[b * L3 + i] * L2_SCALE as f32); }
         l2b[b] = q_i32(l2_bias[b] * QB as f32 * L2_SCALE as f32);
     }
+    let psqt: Vec<i32> = psq.iter().map(|w| q_i32(*w * PSQ_SCALE as f32)).collect();
     Network {
         ft_bias: bias,
         ft: ft_q.into_boxed_slice(),
         l1_bias: l1b,
         l1p: interleave_l1(&l1_q),
         l1: l1_q.into_boxed_slice(),
+        l3_bias: l3b,
+        l3: l3_q.into_boxed_slice(),
         l2_bias: l2b,
         l2: l2w,
+        psqt: psqt.into_boxed_slice(),
     }
 }
 
 impl Network {
     #[inline(always)]
-    fn add_feat(&self, acc: &mut [i16; H], feat: usize, sign: i32) {
+    fn add_feat(&self, acc: &mut [i16; H], psq: &mut [i32; OB], feat: usize, sign: i32) {
         let w = &self.ft[feat * H..feat * H + H];
+        let p = &self.psqt[feat * OB..feat * OB + OB];
         if sign > 0 {
             for i in 0..H { acc[i] = acc[i].wrapping_add(w[i]); }
+            for i in 0..OB { psq[i] += p[i]; }
         } else {
             for i in 0..H { acc[i] = acc[i].wrapping_sub(w[i]); }
+            for i in 0..OB { psq[i] -= p[i]; }
         }
     }
 
     #[inline(always)]
-    fn gather(&self, idx: &[u16], n: u8) -> [i16; H] {
+    fn gather(&self, idx: &[u16], n: u8) -> ([i16; H], [i32; OB]) {
         let mut acc = self.ft_bias;
+        let mut psq = [0i32; OB];
         for k in 0..n as usize {
-            self.add_feat(&mut acc, idx[k] as usize, 1);
+            self.add_feat(&mut acc, &mut psq, idx[k] as usize, 1);
         }
-        acc
+        (acc, psq)
     }
 
     pub fn refresh(&self, board: &Board) -> Acc {
         let f = features(board);
-        Acc { white: self.gather(&f.white, f.nw), black: self.gather(&f.black, f.nb) }
+        let (white, psq_w) = self.gather(&f.white, f.nw);
+        let (black, psq_b) = self.gather(&f.black, f.nb);
+        Acc { white, black, psq_w, psq_b }
     }
 
     /// Move `mv` was just played from `before` to `after`. A king step rebuilds
@@ -307,22 +357,22 @@ impl Network {
         let piece = before.piece_on(src).unwrap();
         let mut out = *prev;
         for persp in [Color::White, Color::Black] {
-            let slot = if persp == Color::White { &mut out.white } else { &mut out.black };
+            let (slot, pq) = if persp == Color::White { (&mut out.white, &mut out.psq_w) } else { (&mut out.black, &mut out.psq_b) };
             if piece == Piece::King && mover == persp {
                 let f = features(after);
-                *slot = if persp == Color::White { self.gather(&f.white, f.nw) } else { self.gather(&f.black, f.nb) };
+                (*slot, *pq) = if persp == Color::White { self.gather(&f.white, f.nw) } else { self.gather(&f.black, f.nb) };
             } else {
                 let k = king_info(before, persp);
                 for i in 0..e.ns as usize {
                     let (pc, c, sq) = e.sub[i];
                     if let Some(feat) = feature(k, persp, pc, c, sq as usize) {
-                        self.add_feat(slot, feat, -1);
+                        self.add_feat(slot, pq, feat, -1);
                     }
                 }
                 for i in 0..e.na as usize {
                     let (pc, c, sq) = e.add[i];
                     if let Some(feat) = feature(k, persp, pc, c, sq as usize) {
-                        self.add_feat(slot, feat, 1);
+                        self.add_feat(slot, pq, feat, 1);
                     }
                 }
             }
@@ -332,8 +382,8 @@ impl Network {
 
     #[inline(always)]
     fn accum_l1(&self, sum: &mut [i32; L2], acc: &[i16; H], offset: usize) {
-        for k in 0..H {
-            let x = acc[k].clamp(0, QA as i16) as i32;
+        for k in 0..H / 2 {
+            let x = pair(acc[k], acc[k + H / 2]) as i32;
             if x == 0 { continue; }
             let row = &self.l1[(offset + k) * L2..(offset + k + 1) * L2];
             for n in 0..L2 {
@@ -358,18 +408,24 @@ impl Network {
         use std::arch::x86_64::*;
         let zero = _mm256_setzero_si256();
         let hi = _mm256_set1_epi16(QA as i16);
-        let mut x = [0i16; 2 * H];
+        let rnd = _mm256_set1_epi16(127);
+        let m = _mm256_set1_epi16(257);
+        let mut x = [0i16; L1IN];
         for (half, src) in [us, them].into_iter().enumerate() {
-            for c in 0..H / 16 {
-                let v = _mm256_loadu_si256(src.as_ptr().add(c * 16) as *const __m256i);
-                let v = _mm256_min_epi16(_mm256_max_epi16(v, zero), hi);
-                _mm256_storeu_si256(x.as_mut_ptr().add(half * H + c * 16) as *mut __m256i, v);
+            for c in 0..H / 32 {
+                let a = _mm256_loadu_si256(src.as_ptr().add(c * 16) as *const __m256i);
+                let b = _mm256_loadu_si256(src.as_ptr().add(H / 2 + c * 16) as *const __m256i);
+                let a = _mm256_min_epi16(_mm256_max_epi16(a, zero), hi);
+                let b = _mm256_min_epi16(_mm256_max_epi16(b, zero), hi);
+                let p = _mm256_add_epi16(_mm256_mullo_epi16(a, b), rnd);
+                let v = _mm256_mulhi_epu16(p, m);
+                _mm256_storeu_si256(x.as_mut_ptr().add(half * H / 2 + c * 16) as *mut __m256i, v);
             }
         }
         let mut s = [_mm256_setzero_si256(); L2 / 8];
         let w = self.l1p.as_ptr();
         let xp = x.as_ptr() as *const i32;
-        for jp in 0..H {
+        for jp in 0..L1IN / 2 {
             let xv = _mm256_set1_epi32(xp.add(jp).read_unaligned());
             let base = w.add(jp * L2 * 2);
             for g in 0..L2 / 8 {
@@ -389,16 +445,28 @@ impl Network {
     unsafe fn cp_white_avx2(&self, acc: &Acc, stm: Color, bucket: usize) -> i32 {
         let (us, them) = if stm == Color::White { (&acc.white, &acc.black) } else { (&acc.black, &acc.white) };
         let sum = self.l1_avx2(us, them);
-        self.finish_l2(sum, stm, bucket)
+        self.finish_l2(sum, stm, bucket, self.psq_diff(acc, stm, bucket))
     }
 
     #[inline(always)]
-    fn finish_l2(&self, sum: [i32; L2], stm: Color, bucket: usize) -> i32 {
-        let w2 = &self.l2[bucket];
-        let mut num = self.l2_bias[bucket] as i64;
+    fn psq_diff(&self, acc: &Acc, stm: Color, bucket: usize) -> i32 {
+        let (u, t) = if stm == Color::White { (acc.psq_w[bucket], acc.psq_b[bucket]) } else { (acc.psq_b[bucket], acc.psq_w[bucket]) };
+        rdiv(u - t, 2)
+    }
+
+    #[inline(always)]
+    fn finish_l2(&self, sum: [i32; L2], stm: Color, bucket: usize, pd: i32) -> i32 {
+        let mut h2 = [0i32; L2];
         for n in 0..L2 {
-            let h2 = rdiv(sum[n], QA).saturating_add(self.l1_bias[n]).clamp(0, QB);
-            num += h2 as i64 * w2[n] as i64;
+            h2[n] = rdiv(sum[n], QA).saturating_add(self.l1_bias[n]).clamp(0, QB);
+        }
+        let w2 = &self.l2[bucket];
+        let mut num = self.l2_bias[bucket] as i64 + pd as i64;
+        for m in 0..L3 {
+            let mut s = 0i32;
+            for n in 0..L2 { s += h2[n] * self.l3[n * L3 + m] as i32; }
+            let h3 = rdiv(s, QB).saturating_add(self.l3_bias[m]).clamp(0, QB);
+            num += h3 as i64 * w2[m] as i64;
         }
         let stm_cp = cp_from_z_num(num).clamp(-CP_CLAMP, CP_CLAMP);
         if stm == Color::White { stm_cp } else { -stm_cp }
@@ -409,22 +477,44 @@ impl Network {
         let (us, them) = if stm == Color::White { (&acc.white, &acc.black) } else { (&acc.black, &acc.white) };
         let mut sum = [0i32; L2];
         self.accum_l1(&mut sum, us, 0);
-        self.accum_l1(&mut sum, them, H);
-        self.finish_l2(sum, stm, bucket)
+        self.accum_l1(&mut sum, them, H / 2);
+        self.finish_l2(sum, stm, bucket, self.psq_diff(acc, stm, bucket))
+    }
+
+    /// Float weights in the trainer's units, so a run can warm-start from a saved
+    /// net. `psq` is already folded with the shared PSQ table, matching what
+    /// `save`/`load` store, so a warm start trains with the shared table off.
+    pub(crate) fn export_floats(&self) -> Export {
+        let qa = QA as f32;
+        let qb = QB as f32;
+        Export {
+            ft_bias: self.ft_bias.iter().map(|&v| v as f32 / qa).collect(),
+            ft: self.ft.iter().map(|&v| v as f32 / qa).collect(),
+            l1_bias: self.l1_bias.iter().map(|&v| v as f32 / qb).collect(),
+            l1: self.l1.iter().map(|&v| v as f32 / qb).collect(),
+            l3_bias: self.l3_bias.iter().map(|&v| v as f32 / qb).collect(),
+            l3: self.l3.iter().map(|&v| v as f32 / qb).collect(),
+            l2_bias: self.l2_bias.iter().map(|&v| v as f32 / (qb * L2_SCALE as f32)).collect(),
+            l2: self.l2.iter().flatten().map(|&v| v as f32 / L2_SCALE as f32).collect(),
+            psq: self.psqt.iter().map(|&v| v as f32 / PSQ_SCALE as f32).collect(),
+        }
     }
 
     pub fn save(&self, path: &Path) -> io::Result<()> {
         let mut w = io::BufWriter::new(File::create(path)?);
         w.write_all(&MAGIC)?;
-        for v in [INPUTS as u32, H as u32, L2 as u32, OB as u32, QA as u32, QB as u32, L2_SCALE as u32] {
+        for v in [INPUTS as u32, H as u32, L2 as u32, OB as u32, QA as u32, QB as u32, L2_SCALE as u32, L3 as u32] {
             w.write_all(&v.to_le_bytes())?;
         }
         for v in self.ft_bias { w.write_all(&v.to_le_bytes())?; }
         for v in self.ft.iter() { w.write_all(&v.to_le_bytes())?; }
         for v in self.l1_bias { w.write_all(&v.to_le_bytes())?; }
         for v in self.l1.iter() { w.write_all(&v.to_le_bytes())?; }
+        for v in self.l3_bias { w.write_all(&v.to_le_bytes())?; }
+        for v in self.l3.iter() { w.write_all(&v.to_le_bytes())?; }
         for v in self.l2_bias { w.write_all(&v.to_le_bytes())?; }
         for row in self.l2 { for v in row { w.write_all(&v.to_le_bytes())?; } }
+        for v in self.psqt.iter() { w.write_all(&v.to_le_bytes())?; }
         w.flush()
     }
 
@@ -433,13 +523,13 @@ impl Network {
         let mut magic = [0u8; 8];
         r.read_exact(&mut magic).map_err(|e| e.to_string())?;
         if magic != MAGIC { return Err("unrecognised nnue file".into()); }
-        let mut hdr = [0u32; 7];
+        let mut hdr = [0u32; 8];
         for v in &mut hdr {
             let mut b = [0u8; 4];
             r.read_exact(&mut b).map_err(|e| e.to_string())?;
             *v = u32::from_le_bytes(b);
         }
-        if hdr[0] != INPUTS as u32 || hdr[1] != H as u32 || hdr[2] != L2 as u32 || hdr[3] != OB as u32 {
+        if hdr[0] != INPUTS as u32 || hdr[1] != H as u32 || hdr[2] != L2 as u32 || hdr[3] != OB as u32 || hdr[7] != L3 as u32 {
             return Err(format!("architecture mismatch in {}", path.display()));
         }
         if hdr[4] != QA as u32 || hdr[5] != QB as u32 || hdr[6] != L2_SCALE as u32 {
@@ -448,11 +538,15 @@ impl Network {
         let ft_bias = read_i16s::<H>(&mut r)?;
         let ft = read_i16_vec(&mut r, INPUTS * H)?.into_boxed_slice();
         let l1_bias = read_i32s::<L2>(&mut r)?;
-        let l1 = read_i16_vec(&mut r, 2 * H * L2)?.into_boxed_slice();
+        let l1 = read_i16_vec(&mut r, L1IN * L2)?.into_boxed_slice();
+        let l3_bias = read_i32s::<L3>(&mut r)?;
+        let l3 = read_i16_vec(&mut r, L2 * L3)?.into_boxed_slice();
         let l2_bias = read_i32s::<OB>(&mut r)?;
-        let mut l2 = [[0i32; L2]; OB];
-        for row in &mut l2 { *row = read_i32s::<L2>(&mut r)?; }
-        Ok(Network { ft_bias, ft, l1_bias, l1p: interleave_l1(&l1), l1, l2_bias, l2 })
+        let mut l2 = [[0i32; L3]; OB];
+        for row in &mut l2 { *row = read_i32s::<L3>(&mut r)?; }
+        let mut psqt = vec![0i32; INPUTS * OB];
+        for v in &mut psqt { *v = read_i32(&mut r)?; }
+        Ok(Network { ft_bias, ft, l1_bias, l1p: interleave_l1(&l1), l1, l3_bias, l3, l2_bias, l2, psqt: psqt.into_boxed_slice() })
     }
 }
 
@@ -525,6 +619,7 @@ mod tests {
     use std::str::FromStr;
 
     fn assert_acc(got: &Acc, exp: &Acc, what: &str) {
+        assert!(got.psq_w == exp.psq_w && got.psq_b == exp.psq_b, "{what}: psqt update differs from refresh");
         for (name, g, e) in [("white", &got.white, &exp.white), ("black", &got.black, &exp.black)] {
             for i in 0..H {
                 if g[i] != e[i] {
@@ -547,10 +642,13 @@ mod tests {
             ft_bias: bias,
             ft: ft.into_boxed_slice(),
             l1_bias: [0; L2],
-            l1p: vec![0i16; 2 * H * L2].into_boxed_slice(),
-            l1: vec![0i16; 2 * H * L2].into_boxed_slice(),
+            l1p: vec![0i16; L1IN * L2].into_boxed_slice(),
+            l1: vec![0i16; L1IN * L2].into_boxed_slice(),
+            l3_bias: [0; L3],
+            l3: vec![0i16; L2 * L3].into_boxed_slice(),
             l2_bias: [0; OB],
-            l2: [[0; L2]; OB],
+            l2: [[0; L3]; OB],
+            psqt: (0..INPUTS * OB).map(|i| ((i * 7) % 13) as i32 - 6).collect::<Vec<_>>().into_boxed_slice(),
         }
     }
 
@@ -612,13 +710,16 @@ mod tests {
     fn quantization_matches_the_logit_scale() {
         let ft = vec![0f32; INPUTS * H];
         let ft_bias = vec![0f32; H];
-        let l1 = vec![0f32; 2 * H * L2];
+        let l1 = vec![0f32; L1IN * L2];
         let l1_bias = vec![0f32; L2];
-        let l2 = vec![0f32; OB * L2];
+        let l3 = vec![0f32; L2 * L3];
+        let l3b = vec![0f32; L3];
+        let psq = vec![0f32; INPUTS * OB];
+        let l2 = vec![0f32; OB * L3];
         let board = Board::default();
         let bk = out_bucket(&board);
         assert_eq!(bk, OB - 1, "32 pieces use the last output set");
-        let zero = quantize(&ft, &ft_bias, &l1, &l1_bias, &l2, &[0.0; OB]);
+        let zero = quantize(&ft, &ft_bias, &l1, &l1_bias, &l3, &l3b, &l2, &[0.0; OB], &psq);
         assert_eq!(zero.cp_white(&zero.refresh(&board), Color::White, bk), 0);
 
         // Only the active bucket's bias counts.
@@ -626,7 +727,7 @@ mod tests {
         let mut biases = [0.0f32; OB];
         biases[bk] = z100;
         biases[0] = 5.0;
-        let net = quantize(&ft, &ft_bias, &l1, &l1_bias, &l2, &biases);
+        let net = quantize(&ft, &ft_bias, &l1, &l1_bias, &l3, &l3b, &l2, &biases, &psq);
         let acc = net.refresh(&board);
         let cp = net.cp_white(&acc, Color::White, bk);
         assert!((cp - 100).abs() <= 1, "output bias should be +100cp, got {cp}");
@@ -635,11 +736,14 @@ mod tests {
         // One active input through clipped ReLU, the 32-wide layer, and the output.
         let mut bias = ft_bias.clone();
         bias[0] = 128.0 / 255.0;
+        bias[H / 2] = 1.0;
         let mut w1 = l1.clone();
         w1[0] = 1.0;
+        let mut w3 = l3.clone();
+        w3[0] = 1.0;
         let mut w2 = l2.clone();
-        w2[bk * L2] = 1.0;
-        let chain = quantize(&ft, &bias, &w1, &l1_bias, &w2, &[0.0; OB]);
+        w2[bk * L3] = 1.0;
+        let chain = quantize(&ft, &bias, &w1, &l1_bias, &w3, &l3b, &w2, &[0.0; OB], &psq);
         let got = chain.cp_white(&chain.refresh(&board), Color::White, bk);
         assert!((got - 87).abs() <= 1, "hidden chain off by more than 1cp ({got})");
     }

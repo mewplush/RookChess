@@ -4,3 +4,21 @@ positions.tsv
 train_log.txt
 .gitignore
 .env
+test80-2024-06-jun-2tb7p.min-v2.binpack.zst
+test80-2024-06-jun-2tb7p.min-v2.binpack
+
+# Local training artifacts
+/logs/
+/nets/
+/*.log
+/*.err
+
+# Local corpora, engine build-outs, and the default net
+/data/
+/engines/
+/nnue.bin
+/openings.epd
+
+# Python caches
+__pycache__/
+*.pyc

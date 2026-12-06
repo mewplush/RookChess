@@ -2,11 +2,13 @@
 name = "rookchess"
 version = "8.5.0"
 edition = "2021"
+default-run = "rookchess"
 
 [dependencies]
 chess = "3.2"
 shakmaty = "0.30.3"
 shakmaty-syzygy = "0.28.1"
+sfbinpack = "0.6.5"
 
 [profile.release]
 opt-level = 3
