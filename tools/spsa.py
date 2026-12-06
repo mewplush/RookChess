@@ -95,8 +95,14 @@ def spec(values):
 
 def clamp(name, value):
     p = BY_NAME[name]
-    v = round(value) if p[5] else value
-    return min(p[3], max(p[2], v))
+    return min(p[3], max(p[2], value))
+
+
+def clamp_soft(name, value):
+    """Clamp to the knob range and to a +/-25% trust region around its default."""
+    p = BY_NAME[name]
+    span = p[3] - p[2]
+    return min(min(p[3], p[1] + 0.25 * span), max(max(p[2], p[1] - 0.25 * span), value))
 
 
 def play(exe, cwd, plus, minus, games, openings, movetime, workers, seed):
@@ -127,8 +133,8 @@ def main():
     ap.add_argument("--exe", default=str(ROOT / "engines" / "mix_t80" / "rookchess.exe"))
     ap.add_argument("--cwd", default=str(ROOT / "engines" / "mix_t80"))
     ap.add_argument("--movetime", type=int, default=20)
-    ap.add_argument("--games", type=int, default=80, help="games per SPSA iteration")
-    ap.add_argument("--iters", type=int, default=60)
+    ap.add_argument("--games", type=int, default=240, help="games per SPSA iteration")
+    ap.add_argument("--iters", type=int, default=24)
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--openings", type=int, default=200)
     ap.add_argument("--seed", type=int, default=1234)
@@ -192,13 +198,13 @@ def main():
         minus = {}
         for n in names:
             step = BY_NAME[n][4] * cscale
-            plus[n] = clamp(n, theta[n] + step * delta[n])
-            minus[n] = clamp(n, theta[n] - step * delta[n])
-            if plus[n] == minus[n]:  # quantization collapsed the pair
-                d = step if plus[n] + step <= BY_NAME[n][4] else -step
-                plus[n] = clamp(n, plus[n] + d)
-                minus[n] = clamp(n, minus[n] - d)
-        if all(abs(plus[n] - minus[n]) < 1e-12 for n in names):
+            plus[n] = clamp_soft(n, theta[n] + step * delta[n])
+            minus[n] = clamp_soft(n, theta[n] - step * delta[n])
+            if fmt(n, plus[n]) == fmt(n, minus[n]):
+                d = step if plus[n] + step <= BY_NAME[n][3] else -step
+                plus[n] = clamp_soft(n, plus[n] + d)
+                minus[n] = clamp_soft(n, minus[n] - d)
+        if all(fmt(n, plus[n]) == fmt(n, minus[n]) for n in names):
             emit(f"iter {it}: perturbations collapsed, skipping")
             continue
 
@@ -207,17 +213,15 @@ def main():
                            args.openings, args.movetime, args.workers,
                            args.seed * 7919 + it)
         dt = time.time() - t0
-        # gradient_i = dJ / (2 c_i Delta_i), with c_i = |plus-minus|/2.
-        grad = {}
+        # Sign-SPSA. With a few hundred games per iteration the gradient
+        # magnitude is mostly noise, but the paired score difference is still a
+        # usable vote for the direction. Move each knob by 2% of its range the
+        # winning way, decaying so late iterations settle instead of oscillating.
+        vote = 0.0 if abs(score - 0.5) < 1e-9 else (1.0 if score > 0.5 else -1.0)
+        decay = 1.0 / (1.0 + it / 20.0)
         for n in names:
-            c = abs(plus[n] - minus[n]) / 2.0
-            grad[n] = 0.0 if c <= 0 else (score - 0.5) / (2.0 * c * delta[n])
-            grad[n] = max(-4.0, min(4.0, grad[n]))
-
-        # Gain: a fraction of the step, decaying with iteration.
-        gain = 0.55 / (1.0 + it / 30.0)
-        for n in names:
-            theta[n] = clamp(n, theta[n] + gain * BY_NAME[n][4] * grad[n])
+            span = BY_NAME[n][3] - BY_NAME[n][2]
+            theta[n] = clamp_soft(n, theta[n] + 0.02 * span * decay * vote * delta[n])
         for n in names:
             avg[n] = 0.85 * avg[n] + 0.15 * theta[n]
 
@@ -226,20 +230,20 @@ def main():
             "score": round(score, 4),
             "elo": round(-400.0 * math.log10(1.0 / score - 1.0), 2) if 0 < score < 1 else None,
             "seconds": round(dt, 1),
+            "vote": vote,
             "plus": {n: plus[n] for n in names},
             "minus": {n: minus[n] for n in names},
             "theta": {n: theta[n] for n in names},
             "avg": {n: avg[n] for n in names},
-            "grad": {n: round(g, 3) for n, g in grad.items()},
         }
         history.append(rec)
         state = {"iteration": it, "names": names, "theta": theta, "avg": avg,
                  "history": history, "exe": args.exe}
         prefix.with_suffix(".json").write_text(json.dumps(state, indent=1), encoding="utf-8")
-        emit(f"iter {it:3d}  score {score*100:5.1f}%  ({dt:5.0f}s)  "
+        emit(f"iter {it:3d}  score {score*100:5.1f}%  vote {vote:+.0f}  ({dt:5.0f}s)  "
              f"theta+: {spec(plus)}")
         emit(f"           theta-: {spec(minus)}")
-        emit(f"           grad:   " + ", ".join(f"{n} {grad[n]:+.2f}" for n in names))
+        emit(f"           theta now: {spec(theta)}")
 
     emit(f"done. state {prefix.with_suffix('.json')}  log {log_path}")
 

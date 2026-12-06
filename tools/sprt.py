@@ -70,6 +70,10 @@ def parse_args():
     ap.add_argument('--seed', type=int, default=7)
     ap.add_argument('--fens', default=None)
     ap.add_argument('--no-fens', action='store_true', help='use only normal opening lines')
+    ap.add_argument('--a-opt', action='append', default=[], metavar='NAME=VALUE',
+                    help='UCI option for engine A (repeatable), e.g. Params=knob=value,...')
+    ap.add_argument('--b-opt', action='append', default=[], metavar='NAME=VALUE',
+                    help='UCI option for engine B (repeatable)')
     # diagnostics
     g = ap.add_argument_group('diagnostics')
     g.add_argument('-v', '--verbose', action='store_true',
@@ -490,6 +494,10 @@ def main():
                 cmd += ['--fens', args.fens]
             if args.no_fens:
                 cmd += ['--no-fens']
+            for opt in args.a_opt:
+                cmd += ['--a-opt', opt]
+            for opt in args.b_opt:
+                cmd += ['--b-opt', opt]
             log.info('[%s] %d games, seed %d', tag, n, seed)
             log.debug('[%s] cmd: %s', tag, ' '.join(cmd))
 
