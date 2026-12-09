@@ -1,6 +1,6 @@
 # ♜ RookChess ♜
 
-**A UCI chess engine in Rust with a HalfKA NNUE evaluation — and a soft spot for rooks.**
+**A UCI chess engine in Rust with a HalfKA NNUE evaluation (and a soft spot for rooks).**
 
 [![Lichess: RookChessBot](https://img.shields.io/badge/lichess-RookChessBot-black?logo=lichess)](https://lichess.org/@/RookChessBot) [![Rust](https://img.shields.io/badge/rust-2021-orange?logo=rust)](https://www.rust-lang.org/) [![Engine](https://img.shields.io/badge/engine-RKNUE7-7b2ff2)](#-results) [![GitHub stars](https://img.shields.io/github/stars/mewplush/RookChess?style=flat)](https://github.com/mewplush/RookChess/stargazers)
 
@@ -116,18 +116,6 @@ rooktoolchain.bat pipeline 2018-05
 
 Training data comes from the [Lichess open database](https://database.lichess.org/) (CC0): real human games, labelled by Stockfish / Lichess analysis.
 
-## 📈 Results
-
-Measured with the built-in SPRT harness (20 ms/move, colour-reversed opening pairs), never just vibes:
-
-| Match | Result |
-| --- | --- |
-| RKNUE6 vs base net | **+139.5 Elo** |
-| RKNUE7 vs RKNUE6 @20 ms | **+37.4 Elo** (H1 accepted @560 games) |
-| RKNUE7 vs RKNUE6 @100 ms | **+33.1 Elo** (@400 games) |
-
-RKNUE7's net (`mix_lic2018_chess_lr4`) = oldposv8 + Jan-2018 `[%eval]` extraction + SF-labelled chessmont games, trained at lr=1e-4. The changelog of every net, match and rejected experiment is in `nets/MANIFEST.md` (locally maintained).
-
 ## 🙏 Resources
 
 - [Lichess open database](https://database.lichess.org/) (CC0) — the games and evaluations everything is trained on
@@ -135,10 +123,8 @@ RKNUE7's net (`mix_lic2018_chess_lr4`) = oldposv8 + Jan-2018 `[%eval]` extractio
 - [chess](https://crates.io/crates/chess) crate — move generation
 - [shakmaty](https://crates.io/crates/shakmaty) / [shakmaty-syzygy](https://crates.io/crates/shakmaty-syzygy) — board representation and Syzygy probing
 - [sfbinpack](https://crates.io/crates/sfbinpack) — converter input for Stockfish binpack test data
-- [Chess Programming Wiki](https://www.chessprogramming.org/) — the literature behind every bullet above
+- [Chess Programming Wiki](https://www.chessprogramming.org/) — just the goats
 
 ## 📜 License
 
-No license file yet — **please ask before reusing code or networks.** (We'll pick one eventually; the lichess-bot bridge and training data have their own terms, see their pages.)
-
-<sub>RookChess is an independent project, not affiliated with Lichess.</sub>
+No license file yet — **please ask before reusing code or networks.** (We'll pick one eventually... the lichess-bot bridge and training data have their own terms, see their pages.)
