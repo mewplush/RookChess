@@ -416,12 +416,14 @@
     /* ---------- Onboarding / misc ---------- */
     .quickstart { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 11px; margin-bottom: 16px; }
     .quickstart[hidden] { display: none; }
-    .qs { display: flex; align-items: flex-start; gap: 11px; padding: 14px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); }
+    .qs { display: flex; align-items: flex-start; gap: 11px; padding: 14px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); width: 100%; font: inherit; color: inherit; text-align: left; cursor: pointer; transition: transform .16s ease, border-color .16s ease, box-shadow .16s ease; }
+    .qs:hover { transform: translateY(-2px); border-color: var(--ac); box-shadow: 0 10px 24px rgba(124,58,237,.22); }
+    .qs:focus-visible { outline: 2px solid var(--ac3); outline-offset: 2px; }
     .qs-ico { width: 32px; height: 32px; flex: none; border-radius: 10px; display: grid; place-items: center; color: #fff; background: linear-gradient(140deg, #7c3aed, #5b21b6); box-shadow: inset 0 1px 0 rgba(255,255,255,.25), 0 4px 14px rgba(124,58,237,.35); }
     .qs-ico svg { width: 20px; height: 20px; display: block; fill: none; stroke: #fff; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 1px 2px rgba(20,0,40,.5)); }
     #playBd { touch-action: none; }
     .qs b { display: block; font-size: 13px; letter-spacing: -.01em; }
-    .qs span { display: block; font-size: 11.5px; color: var(--mut); line-height: 1.45; margin-top: 2px; }
+    .qs-tx > span { display: block; font-size: 11.5px; color: var(--mut); line-height: 1.45; margin-top: 2px; }
     .pill { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 999px; background: var(--card2); border: 1px solid var(--line); font-size: 11px; color: var(--mut); }
     .tag { display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border-radius: 999px; font-size: 10.5px; background: var(--card2); border: 1px solid var(--line); color: var(--mut); }
     .tag.good { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 28%, transparent); }
@@ -735,9 +737,9 @@
 
     <section class="tabpanel active" id="tabReview" role="tabpanel" aria-labelledby="tabBtnReview">
     <div class="quickstart" id="quickstart">
-      <div class="qs"><span class="qs-ico"><svg viewBox="4 3 16 18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v10m0 0-4-4m4 4 4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg></span><div><b>Import</b><span>PGN, Chess.com or Lichess.</span></div></div>
-      <div class="qs"><span class="qs-ico"><svg viewBox="4 4 17 17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg></span><div><b>Review</b><span>Every move graded.</span></div></div>
-      <div class="qs"><span class="qs-ico"><svg viewBox="3 3 18 18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/></svg></span><div><b>Train</b><span>Drills from your games.</span></div></div>
+      <button type="button" class="qs" id="qsImport"><span class="qs-ico"><svg viewBox="4 3 16 18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v10m0 0-4-4m4 4 4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg></span><span class="qs-tx"><b>Import</b><span>PGN, Chess.com or Lichess.</span></span></button>
+      <button type="button" class="qs" id="qsReview"><span class="qs-ico"><svg viewBox="4 4 17 17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg></span><span class="qs-tx"><b>Review</b><span>Every move graded.</span></span></button>
+      <button type="button" class="qs" id="qsTrain"><span class="qs-ico"><svg viewBox="3 3 18 18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/></svg></span><span class="qs-tx"><b>Train</b><span>Drills from your games.</span></span></button>
     </div>
     <details class="card" id="inp" open>
       <summary>Game <span class="mut small" id="gt"></span></summary>
@@ -2769,6 +2771,14 @@
     }
     liFetchBtn.onclick = fetchLichess;
     liList.onclick = (e) => { const l = e.target.closest('[data-li-load]'); const a = e.target.closest('[data-li-an]'); if (l) loadLichGame(+l.getAttribute('data-li-load'), false); if (a) loadLichGame(+a.getAttribute('data-li-an'), true); };
+
+    $('qsImport').onclick = () => { $('inp').open = true; $('pgn').focus(); $('inp').scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+    $('qsReview').onclick = () => {
+      const out = $('out');
+      if (out && !out.hidden) out.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      else { $('go').scrollIntoView({ behavior: 'smooth', block: 'center' }); $('go').focus({ preventScroll: true }); }
+    };
+    $('qsTrain').onclick = () => switchTab('train');
 
     if (localStorage.getItem('rookcoach_nav_collapsed') === '1') document.body.classList.add('nav-collapsed');
     $('navToggle').onclick = () => {
