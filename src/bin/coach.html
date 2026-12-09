@@ -418,7 +418,8 @@
     .quickstart[hidden] { display: none; }
     .qs { display: flex; align-items: flex-start; gap: 11px; padding: 14px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); }
     .qs-ico { width: 32px; height: 32px; flex: none; border-radius: 10px; display: grid; place-items: center; color: #fff; background: linear-gradient(140deg, #7c3aed, #5b21b6); box-shadow: inset 0 1px 0 rgba(255,255,255,.25), 0 4px 14px rgba(124,58,237,.35); }
-    .qs-ico svg { width: 19px; height: 19px; display: block; fill: none; stroke: #fff; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 1px 2px rgba(20,0,40,.5)); }
+    .qs-ico svg { width: 24px; height: 24px; display: block; fill: none; stroke: #fff; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 1px 2px rgba(20,0,40,.5)); }
+    #playBd { touch-action: none; }
     .qs b { display: block; font-size: 13px; letter-spacing: -.01em; }
     .qs span { display: block; font-size: 11.5px; color: var(--mut); line-height: 1.45; margin-top: 2px; }
     .pill { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 999px; background: var(--card2); border: 1px solid var(--line); font-size: 11px; color: var(--mut); }
@@ -734,9 +735,9 @@
 
     <section class="tabpanel active" id="tabReview" role="tabpanel" aria-labelledby="tabBtnReview">
     <div class="quickstart" id="quickstart">
-      <div class="qs"><span class="qs-ico"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v10m0 0-4-4m4 4 4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg></span><div><b>Import</b><span>PGN, Chess.com or Lichess.</span></div></div>
-      <div class="qs"><span class="qs-ico"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg></span><div><b>Review</b><span>Every move graded.</span></div></div>
-      <div class="qs"><span class="qs-ico"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/></svg></span><div><b>Train</b><span>Drills from your games.</span></div></div>
+      <div class="qs"><span class="qs-ico"><svg viewBox="4 3 16 18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v10m0 0-4-4m4 4 4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg></span><div><b>Import</b><span>PGN, Chess.com or Lichess.</span></div></div>
+      <div class="qs"><span class="qs-ico"><svg viewBox="4 4 17 17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg></span><div><b>Review</b><span>Every move graded.</span></div></div>
+      <div class="qs"><span class="qs-ico"><svg viewBox="3 3 18 18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/></svg></span><div><b>Train</b><span>Drills from your games.</span></div></div>
     </div>
     <details class="card" id="inp" open>
       <summary>Game <span class="mut small" id="gt"></span></summary>
@@ -800,6 +801,7 @@
             <button class="sq1" id="end" aria-label="Final position" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 5v14M5 5l9 7-9 7"/></svg></button>
             <button id="nm" type="button">Next mistake</button>
             <button class="ib" id="flip" type="button" aria-label="Flip board" title="Flip board"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h12l-3-3M20 16H8l3 3"/></svg></button>
+            <button class="ib" id="copyFen" type="button" aria-label="Copy FEN" title="Copy FEN"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg></button>
             <button class="ib" id="resetLine" type="button" aria-label="Reset line" title="Reset line"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 1 1 2 6"/><path d="M4 5v5h5"/></svg></button>
             <span id="evt"></span>
           </div>
@@ -886,9 +888,11 @@
           <button id="playUndo" type="button">Undo</button>
           <button id="playHint" type="button">Hint</button>
           <button id="playResign" type="button">Resign</button>
+          <button id="playCopyFen" type="button">Copy FEN</button>
         </div>
         <div id="playStatus" class="mut small" style="margin-top:8px;min-height:1.3em" role="status" aria-live="polite"></div>
         <div id="playEval" class="mut small"></div>
+        <div style="margin-top:8px;height:12px;border-radius:999px;background:#17102a;border:1px solid var(--line);overflow:hidden;position:relative"><i id="playEbar" style="position:absolute;left:0;top:0;bottom:0;width:50%;background:linear-gradient(90deg,#e9dbff,#a855f7);transition:width .35s"></i></div>
       </div>
       <div class="card puz-board"><div class="bd" id="playBd"></div></div>
       <div class="card"><h3 style="margin-top:0">Moves</h3><div id="playMoves" class="mut">No moves yet.</div></div>
@@ -2031,6 +2035,12 @@
       if (i >= 0) { cur = i; clearSelection(); render(); } else { $('st').className = 'mut'; $('st').textContent = 'No more mistakes for the selected side.'; }
     };
     $('flip').onclick = () => { $('flip').dataset.flip = $('flip').dataset.flip === '1' ? '0' : '1'; render(); };
+    $('copyFen').onclick = async () => {
+      const fen = lastPos ? lastPos.fen : null;
+      if (!fen) return;
+      try { await navigator.clipboard.writeText(fen); $('evt').textContent = 'FEN copied'; }
+      catch (e) { $('evt').textContent = 'Copy failed'; console.log(fen); }
+    };
     $('resetLine').onclick = () => { alt = null; clearSelection(); render(); };
     $('coach').addEventListener('click', (e) => {
       if (e.target.closest('#viewBest')) { showBest = !showBest; render(); }
@@ -2086,6 +2096,15 @@
       if (name === 'review' && D) { summarize(); render(); }
     }
     document.querySelectorAll('.tab').forEach(b => b.onclick = () => switchTab(b.dataset.tab));
+    document.addEventListener('keydown', (e) => {
+      if (e.target.matches('input, textarea, select')) return;
+      if (!$('tabReview').classList.contains('active')) return;
+      if (e.key === 'ArrowRight') $('nx').click();
+      else if (e.key === 'ArrowLeft') $('pv').click();
+      else if (e.key === 'Home') $('start').click();
+      else if (e.key === 'End') $('end').click();
+      else if (e.key === 'f' || e.key === 'F') $('flip').click();
+    });
 
     // --- Review subtabs ---
     function switchSub(name) {
@@ -2335,7 +2354,7 @@
     function playCheckOver() {
       if (!play || play.over) return play && play.over;
       const t = play.g.game_over() ? playOverText() : null;
-      if (t) { play.over = true; play.resultText = t; }
+      if (t) { play.over = true; play.resultText = t; savePlayGame(); }
       return play.over;
     }
     function renderPlayBoard() {
@@ -2368,27 +2387,36 @@
       for (let i = 0; i < mv.length; i += 2) txt += (i / 2 + 1) + '. ' + mv[i] + ' ' + (mv[i + 1] || '') + '  ';
       $('playMoves').textContent = txt || 'No moves yet.';
       $('playEval').textContent = typeof play.lastEval === 'number' ? ('Eval (White): ' + fmt(play.lastEval)) : '';
+      const bar = $('playEbar');
+      if (bar && typeof play.lastEval === 'number') {
+        const cp = Math.max(-1000, Math.min(1000, play.lastEval));
+        const wp = 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1);
+        bar.style.width = Math.max(2, Math.min(98, wp)).toFixed(1) + '%';
+      }
       const st = $('playStatus');
-      if (play.resigned) st.textContent = 'You resigned — start a new game to play again.';
-      else if (play.resultText) st.textContent = play.resultText;
+      const savedNote = play.saved ? ' Saved to your Games library.' : '';
+      if (play.resigned) st.textContent = 'You resigned — start a new game to play again.' + savedNote;
+      else if (play.resultText) st.textContent = play.resultText + savedNote;
       else if (play.thinking) st.textContent = 'Engine thinking…';
       else st.textContent = play.g.turn() === play.human ? 'Your move' : 'Engine to move';
     }
     function newPlayGame() {
       const pick = $('playColor').value;
       const human = pick === 'r' ? (Math.random() < 0.5 ? 'w' : 'b') : pick;
-      play = { g: new Chess(), human, sel: null, over: false, thinking: false, resigned: false, resultText: null, lastEval: null };
+      play = { g: new Chess(), human, sel: null, over: false, thinking: false, resigned: false, resultText: null, lastEval: null, saved: false };
       renderPlayView();
       if (play.human === 'b') playEngineMove();
     }
     async function playEngineMove() {
       if (!play || play.over) return;
+      const myPlay = play;
       play.thinking = true;
       renderPlayView();
       const depth = +$('playDepth').value || 12;
       const turnBefore = play.g.turn();
       let res = null;
       try { res = await eng(play.g, depth); } catch (e) { res = null; }
+      if (play !== myPlay) return;
       play.thinking = false;
       if (!play) return;
       if (!res || !res.m) { $('playStatus').textContent = 'Engine had no move.'; renderPlayView(); return; }
@@ -2401,48 +2429,139 @@
       playCheckOver();
       renderPlayView();
     }
+    function savePlayGame() {
+      if (!play || play.saved || !play.g || play.g.history().length < 4) return;
+      play.saved = true;
+      const humanWhite = play.human === 'w';
+      let result = '*';
+      if (play.resigned) result = humanWhite ? '0-1' : '1-0';
+      else if (play.resultText) {
+        if (play.resultText.includes('White wins')) result = '1-0';
+        else if (play.resultText.includes('Black wins')) result = '0-1';
+        else if (play.resultText.toLowerCase().includes('draw')) result = '1/2-1/2';
+      }
+      const sans = play.g.history();
+      let opening = '';
+      {
+        let best = null;
+        for (const key of Object.keys(OPENINGS)) {
+          const parts = key.split(' ');
+          if (parts.length <= sans.length && parts.every((s, i) => sans[i] === s) && (!best || parts.length > best.len)) best = { name: OPENINGS[key], len: parts.length };
+        }
+        if (best) opening = best.name;
+      }
+      let body = '';
+      try { body = play.g.pgn() || ''; } catch (e) { body = ''; }
+      if (!body) {
+        let t = '';
+        for (let i = 0; i < sans.length; i += 2) t += (i / 2 + 1) + '. ' + sans[i] + ' ' + (sans[i + 1] || '') + ' ';
+        body = t.trim() + ' ' + result;
+      }
+      const d = new Date();
+      const ds = d.getFullYear() + '.' + String(d.getMonth() + 1).padStart(2, '0') + '.' + String(d.getDate()).padStart(2, '0');
+      const white = humanWhite ? 'You' : 'RookChessBot';
+      const black = humanWhite ? 'RookChessBot' : 'You';
+      const pgn = `[Event "RookCoach Play"]\n[Site "RookCoach"]\n[Date "${ds}"]\n[White "${white}"]\n[Black "${black}"]\n[Result "${result}"]\n${opening ? '[Opening "' + opening.replace(/"/g, '') + '"]\n' : ''}\n${body}`;
+      const rec = {
+        id: pgnHash(pgn.replace(/\s+/g, ' ').trim()),
+        date: new Date().toISOString(),
+        white, black, me: play.human,
+        result, plies: sans.length,
+        accuracy: 0, avgLoss: 0, mistakes: 0, blunders: 0, inaccuracies: 0,
+        tags: {}, phaseLoss: { Opening: 0, Middlegame: 0, Endgame: 0 }, mistakeMoves: [], worst: null,
+        pgn, source: 'play', chessComUrl: '', importedUser: '',
+        opening, variation: '', eco: '', timeControl: ''
+      };
+      const hist = loadHistory().filter(x => x.id !== rec.id);
+      hist.unshift(rec);
+      saveHistory(hist);
+    }
+    function playSqFromClient(clientX, clientY) {
+      const rect = $('playBd').getBoundingClientRect();
+      const flip = play && play.human === 'b';
+      const x = clientX - rect.left, y = clientY - rect.top;
+      if (x < 0 || y < 0 || x > rect.width || y > rect.height) return null;
+      const f = Math.min(7, Math.max(0, Math.floor(x / rect.width * 8)));
+      const r = Math.min(7, Math.max(0, Math.floor(y / rect.height * 8)));
+      const ff = flip ? 7 - f : f, rr = flip ? 7 - r : r;
+      return 'abcdefgh'[ff] + (8 - rr);
+    }
+    async function playTryMove(from, to) {
+      if (!play || play.over || play.thinking || play.g.turn() !== play.human) return false;
+      const cand = play.g.moves({ square: from, verbose: true }).filter(m => m.to === to);
+      if (!cand.length) return false;
+      const myPlay = play;
+      const mv = cand.find(m => m.promotion === 'q') || cand[0];
+      const req = { from: mv.from, to: mv.to };
+      if (mv.promotion) req.promotion = mv.promotion;
+      const depth = +$('playDepth').value || 12;
+      const plyIdx = play.g.history().length;
+      play.thinking = true;
+      renderPlayBoard();
+      let B = null;
+      try { B = await eng(play.g, depth); } catch (e) { B = null; }
+      if (play !== myPlay) return false;
+      const done = play.g.move(req);
+      play.sel = null;
+      play.thinking = false;
+      if (!done) { renderPlayBoard(); return false; }
+      playSound(done.captured ? 'capture' : 'move');
+      touchStreak();
+      if (B) {
+        try {
+          const A = await eng(play.g, depth);
+          if (play !== myPlay) return true;
+          const same = !!(B.m && B.m.from === done.from && B.m.to === done.to && (done.promotion || '') === (B.m.promotion || ''));
+          const loss = same ? 0 : Math.max(0, cl(B.s) + cl(A.s));
+          if (quality(loss, done, plyIdx, same, B, { s: A.s, fen: play.g.fen() }) === 'Brilliant') celebrateBrilliant(done.san);
+        } catch (e) { /* grading is best-effort */ }
+      }
+      if (playCheckOver()) { renderPlayView(); return true; }
+      renderPlayView();
+      playEngineMove();
+      return true;
+    }
     async function onPlayClick(e) {
+      if (Date.now() - dragEndAt < 80 && dragMoved) return;
       if (!play || play.over || play.thinking) return;
       if (play.g.turn() !== play.human) return;
       const el = e.target.closest('[data-plsq]'); if (!el) return;
       const name = el.getAttribute('data-plsq');
-      if (play.sel) {
-        const cand = play.g.moves({ square: play.sel, verbose: true }).filter(m => m.to === name);
-        if (cand.length) {
-          const mv = cand.find(m => m.promotion === 'q') || cand[0];
-          const req = { from: mv.from, to: mv.to };
-          if (mv.promotion) req.promotion = mv.promotion;
-          const depth = +$('playDepth').value || 12;
-          const plyIdx = play.g.history().length;
-          play.thinking = true;
-          renderPlayBoard();
-          let B = null;
-          try { B = await eng(play.g, depth); } catch (e) { B = null; }
-          const done = play.g.move(req);
-          play.sel = null;
-          play.thinking = false;
-          if (done) {
-            playSound(done.captured ? 'capture' : 'move');
-            touchStreak();
-            if (B) {
-              try {
-                const A = await eng(play.g, depth);
-                const same = !!(B.m && B.m.from === done.from && B.m.to === done.to && (done.promotion || '') === (B.m.promotion || ''));
-                const loss = same ? 0 : Math.max(0, cl(B.s) + cl(A.s));
-                if (quality(loss, done, plyIdx, same, B, { s: A.s, fen: play.g.fen() }) === 'Brilliant') celebrateBrilliant(done.san);
-              } catch (e) { /* grading is best-effort */ }
-            }
-            if (playCheckOver()) { renderPlayView(); return; }
-            renderPlayView();
-            playEngineMove();
-            return;
-          }
-        }
-      }
+      if (play.sel && await playTryMove(play.sel, name)) return;
       const piece = play.g.get(name);
       play.sel = (piece && piece.color === play.human) ? name : null;
       renderPlayBoard();
     }
+    let dragFrom = null, dragGhost = null, dragMoved = false, dragEndAt = 0;
+    $('playBd').addEventListener('pointerdown', (e) => {
+      if (!play || play.over || play.thinking || play.g.turn() !== play.human) return;
+      const sq = playSqFromClient(e.clientX, e.clientY);
+      if (!sq) return;
+      const piece = play.g.get(sq);
+      if (!piece || piece.color !== play.human) return;
+      dragFrom = sq; dragMoved = false; play.sel = sq; renderPlayBoard();
+      dragGhost = document.createElement('div');
+      dragGhost.className = piece.color === 'w' ? 'w' : 'k';
+      dragGhost.textContent = G[piece.type];
+      dragGhost.style.cssText = 'position:fixed;left:' + e.clientX + 'px;top:' + e.clientY + 'px;transform:translate(-50%,-50%);font-size:44px;line-height:1;pointer-events:none;z-index:1001;filter:drop-shadow(0 6px 10px rgba(0,0,0,.45));color:' + (piece.color === 'w' ? '#f8f4ff' : '#241243') + ';text-shadow:0 1px 3px rgba(0,0,0,.55)';
+      document.body.appendChild(dragGhost);
+    });
+    document.addEventListener('pointermove', (e) => {
+      if (!dragGhost) return;
+      dragMoved = true;
+      dragGhost.style.left = e.clientX + 'px';
+      dragGhost.style.top = e.clientY + 'px';
+    });
+    document.addEventListener('pointerup', (e) => {
+      if (!dragGhost) return;
+      const from = dragFrom;
+      dragGhost.remove(); dragGhost = null; dragFrom = null;
+      dragEndAt = Date.now();
+      if (!dragMoved) return;
+      const to = playSqFromClient(e.clientX, e.clientY);
+      if (to && from && to !== from) playTryMove(from, to);
+      else renderPlayBoard();
+    });
     $('playBd').onclick = onPlayClick;
     $('playNew').onclick = () => newPlayGame();
     $('playUndo').onclick = () => {
@@ -2451,7 +2570,7 @@
       play.g.undo();
       if (play.g.history().length && play.g.turn() !== play.human) play.g.undo();
       if (play.g.history().length < before) {
-        play.over = false; play.resigned = false; play.resultText = null; play.sel = null; play.lastEval = null;
+        play.over = false; play.resigned = false; play.resultText = null; play.sel = null; play.lastEval = null; play.saved = false;
       }
       renderPlayView();
     };
@@ -2469,7 +2588,13 @@
     $('playResign').onclick = () => {
       if (!play || play.over) return;
       play.over = true; play.resigned = true; play.sel = null;
+      savePlayGame();
       renderPlayView();
+    };
+    $('playCopyFen').onclick = async () => {
+      if (!play) return;
+      try { await navigator.clipboard.writeText(play.g.fen()); $('playStatus').textContent = 'FEN copied to clipboard.'; }
+      catch (e) { $('playStatus').textContent = 'Copy failed — FEN: ' + play.g.fen(); }
     };
     newPlayGame();
 
