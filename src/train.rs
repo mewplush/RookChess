@@ -1281,6 +1281,7 @@ pub fn train(args: &[String]) {
     if cfg!(debug_assertions) {
         eprintln!("warning: this is a debug build. Training will be very slow; use --profile train or --release.");
     }
+    eprintln!("started parsing...");
     let opt = parse_args(args);
     eprintln!(
         "HalfKA NNUE  inputs {INPUTS}  hidden {H}  l2 {L2}  out buckets {OB}  factorizer {}  lambda {}  loss {}  threads {}  batch {}  shuffle-buffer {}",
