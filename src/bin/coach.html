@@ -312,6 +312,12 @@
     .sq.sel::after { content: ""; position: absolute; inset: 0; background: color-mix(in srgb, var(--ac3) 36%, transparent); box-shadow: inset 0 0 0 3px var(--ac3); }
     .sq.hint::after { content: ""; position: absolute; width: 30%; height: 30%; border-radius: 50%; background: color-mix(in srgb, var(--ac3) 58%, transparent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--ac3) 15%, transparent); }
     .sq.hint.cap::after { width: 100%; height: 100%; border-radius: 0; background: transparent; box-shadow: inset 0 0 0 6px color-mix(in srgb, var(--ac3) 55%, transparent); }
+    #brillCanvas { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 999; }
+    .brill-badge { position: fixed; left: 50%; top: 15%; transform: translateX(-50%); z-index: 1000; pointer-events: none; font: 800 30px/1 var(--serif); letter-spacing: .04em; color: #fff; background: linear-gradient(120deg, #b26bff, #7b2ff2 55%, #e879f9); padding: 16px 32px; border-radius: 999px; box-shadow: 0 12px 44px rgba(168,85,247,.55), inset 0 1px 0 rgba(255,255,255,.35); animation: brillIn .45s cubic-bezier(.2,1.6,.4,1) both, brillOut .4s ease-in 1.55s both; }
+    @keyframes brillIn { from { transform: translateX(-50%) scale(.4) rotate(-5deg); opacity: 0; } to { transform: translateX(-50%) scale(1) rotate(-2deg); opacity: 1; } }
+    @keyframes brillOut { to { transform: translateX(-50%) scale(.85); opacity: 0; } }
+    .brill-glow { animation: brillGlow 1.4s ease-out; }
+    @keyframes brillGlow { 0% { box-shadow: 0 0 0 0 rgba(232,121,249,0); } 25% { box-shadow: 0 0 0 6px rgba(232,121,249,.55), 0 0 42px rgba(168,85,247,.85); } 100% { box-shadow: 0 0 0 0 rgba(232,121,249,0); } }
     .sq span { position: relative; z-index: 1; transition: transform .42s cubic-bezier(.2,.8,.2,1); will-change: transform; }
     .sq.anim span { transition: transform .42s cubic-bezier(.2,.8,.2,1); }
     .w { color: #fff; -webkit-text-stroke: 1px #241235; text-shadow: 0 2px 4px rgba(0,0,0,.38); }
@@ -697,6 +703,7 @@
       </div>
       <div class="head-actions">
         <span class="pill" id="headStatus"><span class="live"></span>Ready to coach</span>
+        <span class="pill" id="streakPill" hidden></span>
       </div>
     </header>
 
@@ -726,9 +733,9 @@
 
     <section class="tabpanel active" id="tabReview" role="tabpanel" aria-labelledby="tabBtnReview">
     <div class="quickstart" id="quickstart">
-      <div class="qs"><span class="qs-ico">1</span><div><b>Import</b><span>PGN or Chess.com.</span></div></div>
-      <div class="qs"><span class="qs-ico">2</span><div><b>Review</b><span>Every move graded.</span></div></div>
-      <div class="qs"><span class="qs-ico">3</span><div><b>Train</b><span>Drills from your games.</span></div></div>
+      <div class="qs"><span class="qs-ico"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v10m0 0-4-4m4 4 4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg></span><div><b>Import</b><span>PGN, Chess.com or Lichess.</span></div></div>
+      <div class="qs"><span class="qs-ico"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg></span><div><b>Review</b><span>Every move graded.</span></div></div>
+      <div class="qs"><span class="qs-ico"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/></svg></span><div><b>Train</b><span>Drills from your games.</span></div></div>
     </div>
     <details class="card" id="inp" open>
       <summary>Game <span class="mut small" id="gt"></span></summary>
@@ -756,6 +763,18 @@
           </div>
           <div id="ccSt" class="mut small" style="margin-top:8px;min-height:1.3em" role="status" aria-live="polite"></div>
           <div id="ccList" class="import-list"></div>
+        </details>
+        <details style="margin-top:14px;border-top:1px solid var(--line);padding-top:12px">
+          <summary style="padding:0;font:600 15px/1.3 var(--sans);cursor:pointer">Import from Lichess</summary>
+          <div class="import-grid">
+            <label>Username <input id="liUser" type="text" placeholder="e.g. rookchessbot" autocomplete="off" spellcheck="false"></label>
+            <label>Games <select id="liCount"><option value="10">Latest 10</option><option value="20" selected>Latest 20</option><option value="50">Latest 50</option></select></label>
+            <label>Color <select id="liColor"><option value="">Any</option><option value="white">White</option><option value="black">Black</option></select></label>
+            <label>Speed <select id="liType"><option value="">Any</option><option value="blitz">Blitz</option><option value="rapid">Rapid</option><option value="bullet">Bullet</option><option value="classical">Classical</option></select></label>
+            <button id="liFetch" type="button" class="p">Fetch games</button>
+          </div>
+          <div id="liSt" class="mut small" style="margin-top:8px;min-height:1.3em" role="status" aria-live="polite"></div>
+          <div id="liList" class="import-list"></div>
         </details>
       </div>
     </details>
@@ -1167,8 +1186,57 @@
       return { txt: reasons.join(' '), t: [...new Set(tags)] };
     }
 
+    const OPENINGS = {
+      'e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7': 'Ruy Lopez',
+      'e4 e5 Nf3 Nc6 Bb5': 'Ruy Lopez',
+      'e4 e5 Nf3 Nc6 Bc4': 'Italian Game',
+      'e4 e5 Nf3 Nc6 d4': 'Scotch Game',
+      'e4 e5 Nf3 Nc6': 'Open Game',
+      'e4 e5 f4': "King's Gambit",
+      'e4 e5': 'Open Game',
+      'e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6': 'Sicilian Defense: Najdorf',
+      'e4 c5 Nf3 Nc6 d4 cxd4 Nxd4': 'Sicilian Defense',
+      'e4 c5': 'Sicilian Defense',
+      'e4 e6': 'French Defense',
+      'e4 c6': 'Caro-Kann Defense',
+      'e4 d6': 'Pirc Defense',
+      'e4 d5': 'Scandinavian Defense',
+      'e4 g6': 'Modern Defense',
+      'e4 Nf6': 'Alekhine Defense',
+      'd4 d5 c4 c6': 'Slav Defense',
+      'd4 d5 c4 e6': "Queen's Gambit Declined",
+      'd4 d5 c4 dxc4': "Queen's Gambit Accepted",
+      'd4 d5 c4': "Queen's Gambit",
+      'd4 Nf6 c4 e6': "Queen's Indian setup",
+      'd4 Nf6 c4 g6': "King's Indian Defense",
+      'd4 Nf6 Bf4': 'London System',
+      'd4 d5 Bf4': 'London System',
+      'd4 Nf6': 'Indian Defense',
+      'd4 d5': "Queen's Pawn Game",
+      'd4 f5': 'Dutch Defense',
+      'c4 e5': 'English Opening: Reversed Sicilian',
+      'c4': 'English Opening',
+      'Nf3': 'Réti Opening',
+      'g3': "King's Fianchetto",
+      'e4': "King's Pawn Opening",
+      'd4': "Queen's Pawn Opening",
+    };
+    function detectOpening() {
+      if (!D || !D.M) return null;
+      const seq = D.M.map(x => x.m.san);
+      let best = null;
+      for (const key of Object.keys(OPENINGS)) {
+        const parts = key.split(' ');
+        if (parts.length <= seq.length && parts.every((s, i) => seq[i] === s)) {
+          if (!best || parts.length > best.len) best = { name: OPENINGS[key], len: parts.length };
+        }
+      }
+      return best;
+    }
     function summarize() {
       const { M, me, names } = D;
+      touchStreak();
+      const opening = detectOpening();
       graph();
       const side = (c) => {
         const a = M.filter((x) => x.m.color === c);
@@ -1210,6 +1278,7 @@
           <div class="rv-info">
             <div class="rv-v">${fAcc}%</div><div class="rv-k">accuracy</div>
             <div class="rv-row"><i class="dot t-${worst ? worst.c : 'Best'}"></i>Critical: ${worst ? esc(worst.m.san) : '—'}</div>
+            <div class="rv-row">♜ Opening: ${opening ? esc(opening.name) : '—'}</div>
             <div class="rv-row">${IC.chart}<span>${top.length ? esc(top[0][0]) + ' · ' + top[0][1] + '×' : 'Clean game'}</span></div>
           </div>
         </div>
@@ -1354,6 +1423,81 @@
       if (kind === 'capture') { beep(180,.07,'triangle',.045,0); beep(120,.12,'sine',.035,.03); return; }
       beep(520,.05,'sine',.02,0); // move
     }
+
+    // --- Brilliant celebration: confetti + badge + fanfare + board glow ---
+    let brillCanvas = null, brillCtx = null, brillParts = [], brillRaf = null, lastBrillPly = -1;
+    function celebrateBrilliant(label) {
+      [523, 659, 784, 1047, 1319].forEach((f, i) => beep(f, .16, 'triangle', .05, i * .07));
+      if (!brillCanvas) {
+        brillCanvas = document.createElement('canvas');
+        brillCanvas.id = 'brillCanvas';
+        document.body.appendChild(brillCanvas);
+        brillCtx = brillCanvas.getContext('2d');
+        const resize = () => { brillCanvas.width = innerWidth; brillCanvas.height = innerHeight; };
+        resize();
+        window.addEventListener('resize', resize);
+      }
+      const cols = ['#b26bff', '#7b2ff2', '#e879f9', '#f0abfc', '#fbbf24', '#5eead4', '#ffffff'];
+      const cx = innerWidth / 2, cy = innerHeight * 0.35;
+      for (let i = 0; i < 150; i++) {
+        const a = Math.random() * Math.PI * 2, sp = 3 + Math.random() * 7;
+        brillParts.push({ x: cx, y: cy, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 4, w: 5 + Math.random() * 6, h: 8 + Math.random() * 8, r: Math.random() * Math.PI, vr: (Math.random() - .5) * .3, c: cols[i % cols.length], life: 90 + Math.random() * 50 });
+      }
+      if (!brillRaf) {
+        const tick = () => {
+          brillCtx.clearRect(0, 0, brillCanvas.width, brillCanvas.height);
+          brillParts = brillParts.filter(p => p.life > 0);
+          for (const p of brillParts) {
+            p.x += p.vx; p.y += p.vy; p.vy += 0.16; p.vx *= 0.99; p.r += p.vr; p.life--;
+            brillCtx.save();
+            brillCtx.translate(p.x, p.y);
+            brillCtx.rotate(p.r);
+            brillCtx.globalAlpha = Math.max(0, Math.min(1, p.life / 40));
+            brillCtx.fillStyle = p.c;
+            brillCtx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+            brillCtx.restore();
+          }
+          if (brillParts.length) { brillRaf = requestAnimationFrame(tick); }
+          else { brillRaf = null; brillCtx.clearRect(0, 0, brillCanvas.width, brillCanvas.height); }
+        };
+        brillRaf = requestAnimationFrame(tick);
+      }
+      const badge = document.createElement('div');
+      badge.className = 'brill-badge';
+      badge.textContent = 'BRILLIANT!!' + (label ? ' ' + label : '');
+      document.body.appendChild(badge);
+      setTimeout(() => badge.remove(), 2100);
+      document.querySelectorAll('.bdw, #playBd, #puzBd').forEach(el => {
+        el.classList.remove('brill-glow');
+        void el.offsetWidth;
+        el.classList.add('brill-glow');
+        setTimeout(() => el.classList.remove('brill-glow'), 1500);
+      });
+    }
+
+    // --- Daily streak (localStorage activity days) ---
+    const STREAK_KEY = 'rookcoach_activity_v1';
+    function dayKey(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+    function streakSet() { try { return new Set(JSON.parse(localStorage.getItem(STREAK_KEY) || '[]')); } catch (e) { return new Set(); } }
+    function streakDays() {
+      const set = streakSet();
+      let n = 0; const d = new Date();
+      if (!set.has(dayKey(d))) d.setDate(d.getDate() - 1);
+      while (set.has(dayKey(d))) { n++; d.setDate(d.getDate() - 1); }
+      return n;
+    }
+    function renderStreak() {
+      const el = $('streakPill'); if (!el) return;
+      const n = streakDays();
+      el.hidden = n === 0;
+      el.textContent = '🔥 ' + n + '-day streak';
+    }
+    function touchStreak() {
+      const arr = [...streakSet(), dayKey(new Date())];
+      localStorage.setItem(STREAK_KEY, JSON.stringify([...new Set(arr)].slice(-370)));
+      renderStreak();
+    }
+    renderStreak();
 
     function loadHistory() {
       try { return JSON.parse(localStorage.getItem(STORE_KEY) || '[]'); } catch { return []; }
@@ -1645,6 +1789,9 @@
         const base = R[alt.start] ? R[alt.start].s : 0;
         setEvalBar(base, turn); // temporary while async eval runs
       }
+      if (!analyzing && !alt && x && x.c === 'Brilliant') {
+        if (lastBrillPly !== cur) { lastBrillPly = cur; celebrateBrilliant(x.m.san); }
+      } else if (!x || x.c !== 'Brilliant') { lastBrillPly = -1; }
 
       const inAlt = st.mode === 'alt';
       $('start').disabled = inAlt ? alt.idx <= 0 && alt.start <= 0 : cur < 0;
@@ -2156,6 +2303,7 @@
           if (ok) {
             puzzle.g.move(move); puzzle.solved = true; puzzle.sel = null; puzzle.hintSq = null;
             localStorage.setItem('rookcoach_puz_solved', (+localStorage.getItem('rookcoach_puz_solved')||0)+1);
+            touchStreak();
             $('puzStatus').textContent = 'Correct! ' + move.san; $('puzStatus').className='puz-status ok'; playSound('move');
           } else {
             puzzle.failed = true; puzzle.sel = null;
@@ -2252,7 +2400,7 @@
       playCheckOver();
       renderPlayView();
     }
-    function onPlayClick(e) {
+    async function onPlayClick(e) {
       if (!play || play.over || play.thinking) return;
       if (play.g.turn() !== play.human) return;
       const el = e.target.closest('[data-plsq]'); if (!el) return;
@@ -2263,10 +2411,26 @@
           const mv = cand.find(m => m.promotion === 'q') || cand[0];
           const req = { from: mv.from, to: mv.to };
           if (mv.promotion) req.promotion = mv.promotion;
+          const depth = +$('playDepth').value || 12;
+          const plyIdx = play.g.history().length;
+          play.thinking = true;
+          renderPlayBoard();
+          let B = null;
+          try { B = await eng(play.g, depth); } catch (e) { B = null; }
           const done = play.g.move(req);
           play.sel = null;
+          play.thinking = false;
           if (done) {
             playSound(done.captured ? 'capture' : 'move');
+            touchStreak();
+            if (B) {
+              try {
+                const A = await eng(play.g, depth);
+                const same = !!(B.m && B.m.from === done.from && B.m.to === done.to && (done.promotion || '') === (B.m.promotion || ''));
+                const loss = same ? 0 : Math.max(0, cl(B.s) + cl(A.s));
+                if (quality(loss, done, plyIdx, same, B, { s: A.s, fen: play.g.fen() }) === 'Brilliant') celebrateBrilliant(done.san);
+              } catch (e) { /* grading is best-effort */ }
+            }
             if (playCheckOver()) { renderPlayView(); return; }
             renderPlayView();
             playEngineMove();
@@ -2421,6 +2585,64 @@
     }
     ccFetchBtn.onclick = fetchChessCom;
     ccList.onclick = (e) => { const l=e.target.closest('[data-cc-load]'); const a=e.target.closest('[data-cc-an]'); if(l) loadCcGame(+l.getAttribute('data-cc-load'), false); if(a) loadCcGame(+a.getAttribute('data-cc-an'), true); };
+
+    // --- Lichess import ---
+    const LI_USER_KEY = 'rookcoach_li_user';
+    let lichGames = [], lichAbort = null;
+    const liUser = $('liUser'), liSt = $('liSt'), liList = $('liList'), liFetchBtn = $('liFetch');
+    liUser.value = localStorage.getItem(LI_USER_KEY) || '';
+    function liSetStatus(msg, err) { liSt.textContent = msg || ''; liSt.style.color = err ? 'var(--bad)' : ''; }
+    async function fetchLichess() {
+      if (lichAbort) { lichAbort.abort(); lichAbort = null; liFetchBtn.textContent = 'Fetch games'; liSetStatus('Import cancelled.'); return; }
+      const uname = liUser.value.trim().replace(/^@/, '');
+      if (!/^[a-z0-9_-]{3,30}$/i.test(uname)) { liSetStatus('Enter a valid Lichess username.', true); return; }
+      localStorage.setItem(LI_USER_KEY, uname);
+      lichAbort = new AbortController();
+      liFetchBtn.textContent = 'Cancel'; liList.innerHTML = ''; liSetStatus('Fetching games for ' + uname + '…');
+      try {
+        const n = parseInt($('liCount').value, 10) || 20;
+        const colorF = $('liColor').value, typeF = $('liType').value;
+        let url = 'https://lichess.org/api/games/user/' + encodeURIComponent(uname) + '?max=' + n + '&pgnInJson=true';
+        if (colorF) url += '&color=' + colorF;
+        if (typeF) url += '&speeds[]=' + typeF;
+        const res = await fetch(url, { signal: lichAbort.signal, headers: { 'Accept': 'application/x-ndjson' } });
+        if (!res.ok) throw new Error('Lichess HTTP ' + res.status);
+        const text = await res.text();
+        const found = [];
+        for (const line of text.split('\n')) {
+          const s = line.trim();
+          if (!s) continue;
+          let obj;
+          try { obj = JSON.parse(s); } catch (e) { continue; }
+          const pgn = obj.pgn || '';
+          if (!pgn) continue;
+          const hdr = (k) => { const m = pgn.match(new RegExp('\\[' + k + ' "([^"]*)"\\]')); return m ? m[1] : ''; };
+          const white = hdr('White'), black = hdr('Black');
+          const site = hdr('Site');
+          found.push({ pgn, white, black, whiteElo: hdr('WhiteElo'), blackElo: hdr('BlackElo'), result: hdr('Result'), event: hdr('Event'), date: hdr('UTCDate'), timeControl: hdr('TimeControl'), userColor: white.toLowerCase() === uname.toLowerCase() ? 'w' : 'b', url: /^https:\/\/lichess\.org\/\w+$/.test(site) ? site : '' });
+        }
+        lichGames = found;
+        if (!lichGames.length) { liSetStatus('No matching games found. Try different filters.', true); return; }
+        liSetStatus('Found ' + lichGames.length + ' games. Click Load or Analyze.');
+        renderLichGames();
+      } catch (e) {
+        if (e.name === 'AbortError') liSetStatus('Import cancelled.');
+        else liSetStatus('Lichess import failed (' + (e.message || 'network') + '). If your browser blocked it, paste the PGN instead.', true);
+      } finally { lichAbort = null; liFetchBtn.textContent = 'Fetch games'; }
+    }
+    function renderLichGames() {
+      liList.innerHTML = lichGames.map((g, i) => { const meta = [g.date, g.timeControl, g.result, g.event].filter(Boolean).join(' · '); const link = g.url ? ` · <a href="${esc(g.url)}" target="_blank" rel="noopener">Lichess</a>` : ''; return `<div class="igame"><div><div class="t">${esc(g.white)} (${g.whiteElo || '?'}) vs ${esc(g.black)} (${g.blackElo || '?'})</div><div class="m">${esc(meta)}${link}</div></div><div class="a"><button data-li-load="${i}" type="button">Load</button><button data-li-an="${i}" type="button" class="p">Analyze</button></div></div>`; }).join('');
+    }
+    function loadLichGame(i, doAnalyze) {
+      const g = lichGames[i]; if (!g) return;
+      $('pgn').value = g.pgn; $('me').value = g.userColor;
+      window._rookcoachPendingImport = { source: 'lichess', lichessUrl: g.url, importedUser: liUser.value.trim(), pgn: g.pgn };
+      liSetStatus('Loaded ' + g.white + ' vs ' + g.black + (doAnalyze ? '. Analyzing…' : '.'));
+      $('inp').open = true;
+      if (doAnalyze) analyze(); else window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+    liFetchBtn.onclick = fetchLichess;
+    liList.onclick = (e) => { const l = e.target.closest('[data-li-load]'); const a = e.target.closest('[data-li-an]'); if (l) loadLichGame(+l.getAttribute('data-li-load'), false); if (a) loadLichGame(+a.getAttribute('data-li-an'), true); };
 
     if (localStorage.getItem('rookcoach_nav_collapsed') === '1') document.body.classList.add('nav-collapsed');
     $('navToggle').onclick = () => {
