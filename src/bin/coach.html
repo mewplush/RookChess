@@ -667,6 +667,10 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4.5a2 2 0 0 1 4 0V6h2.5A1.5 1.5 0 0 1 17 7.5V10h1.5a2 2 0 0 1 0 4H17v2.5a1.5 1.5 0 0 1-1.5 1.5H13v-1.5a2 2 0 0 0-4 0V18H6.5A1.5 1.5 0 0 1 5 16.5V14H3.5a2 2 0 0 1 0-4H5V7.5A1.5 1.5 0 0 1 6.5 6H9z"/></svg>
         <span class="side-label">Puzzles</span>
       </button>
+      <button class="tab" id="tabBtnPlay" data-tab="play" role="tab" aria-selected="false" aria-controls="tabPlay" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l13-7.5Z"/></svg>
+        <span class="side-label">Play</span>
+      </button>
       <button class="tab" id="tabBtnTrain" data-tab="train" role="tab" aria-selected="false" aria-controls="tabTrain" type="button">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V9M10 19V5M16 19v-7M22 19H2"/><path d="m4 6 5-2 5 3 5-3"/></svg>
         <span class="side-label">Training</span>
@@ -853,6 +857,23 @@
       </div>
     </section>
 
+    <section class="tabpanel" id="tabPlay" role="tabpanel" aria-labelledby="tabBtnPlay" hidden>
+      <div class="card">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end">
+          <label>Play as <select id="playColor"><option value="w">White</option><option value="b">Black</option><option value="r">Random</option></select></label>
+          <label>Engine <select id="playDepth"><option value="8">Casual (8)</option><option value="12" selected>Balanced (12)</option><option value="16">Strong (16)</option></select></label>
+          <button id="playNew" type="button" class="p">New game</button>
+          <button id="playUndo" type="button">Undo</button>
+          <button id="playHint" type="button">Hint</button>
+          <button id="playResign" type="button">Resign</button>
+        </div>
+        <div id="playStatus" class="mut small" style="margin-top:8px;min-height:1.3em" role="status" aria-live="polite"></div>
+        <div id="playEval" class="mut small"></div>
+      </div>
+      <div class="card puz-board"><div class="bd" id="playBd"></div></div>
+      <div class="card"><h3 style="margin-top:0">Moves</h3><div id="playMoves" class="mut">No moves yet.</div></div>
+    </section>
+
     <section class="tabpanel" id="tabTrain" role="tabpanel" aria-labelledby="tabBtnTrain" hidden>
       <div class="card" id="planCard">
         <div style="display:flex;gap:10px;align-items:end;justify-content:space-between;flex-wrap:wrap;margin-bottom:12px">
@@ -999,6 +1020,7 @@
     let ccGames = [];
     let ccAbort = null;
     let puzzle = null; // { item, g, from, to, solved, failed }
+    let play = null; // { g, human, sel, over, thinking, resigned, resultText, lastEval }
 
     function setTheme(next) {
       const root = document.documentElement;
@@ -1911,6 +1933,7 @@
       document.querySelectorAll('.tabpanel').forEach(p => { const on = p.id === 'tab' + name.charAt(0).toUpperCase() + name.slice(1); p.classList.toggle('active', on); p.hidden = !on; });
       if (name === 'games') renderGames();
       if (name === 'puzzles') renderPuzzleView();
+      if (name === 'play') renderPlayView();
       if (name === 'train') { renderPlan(); renderTraining(); }
       if (name === 'review' && D) { summarize(); render(); }
     }
@@ -2151,6 +2174,139 @@
     $('puzRetry').onclick = () => { if (puzzle) { puzzle.g = new Chess(puzzle.item.fenBefore); puzzle.solved=false; puzzle.failed=false; puzzle.sel=null; puzzle.hintSq=null; $('puzStatus').textContent=''; $('puzStatus').className='puz-status'; renderPuzzleView(); } };
     $('puzHint').onclick = () => { if (puzzle && !puzzle.solved) { puzzle.hintSq = puzzle.from; puzzle.sel = puzzle.from; $('puzStatus').textContent = 'Start here.'; $('puzStatus').className='puz-status'; renderPuzzleBoard(); } };
     $('puzSolution').onclick = () => { if (!puzzle) return; const it=puzzle.item; puzzle.g = new Chess(it.fenBefore); puzzle.g.move({from:it.best.from,to:it.best.to,promotion:it.best.promotion||'q'}); puzzle.solved=true; puzzle.sel=null; $('puzStatus').textContent='Solution: '+(it.bestSan||it.best.from+it.best.to); $('puzStatus').className='puz-status ok'; renderPuzzleView(); };
+
+    // --- Play vs engine ---
+    function playOverText() {
+      const g = play.g;
+      if (g.in_checkmate()) return g.turn() === 'w' ? 'Checkmate — Black wins' : 'Checkmate — White wins';
+      if (g.in_stalemate()) return 'Stalemate — draw';
+      if (g.in_draw()) return 'Draw';
+      return null;
+    }
+    function playCheckOver() {
+      if (!play || play.over) return play && play.over;
+      const t = play.g.game_over() ? playOverText() : null;
+      if (t) { play.over = true; play.resultText = t; }
+      return play.over;
+    }
+    function renderPlayBoard() {
+      const b = $('playBd'); if (!play) { b.innerHTML = ''; return; }
+      const rows = play.g.board();
+      const flip = play.human === 'b';
+      const dests = new Set(), caps = new Set();
+      if (play.sel && !play.over && !play.thinking) {
+        for (const m of play.g.moves({ square: play.sel, verbose: true })) {
+          dests.add(m.to); if (m.captured) caps.add(m.to);
+        }
+      }
+      let h = '';
+      for (let dr = 0; dr < 8; dr++) for (let df = 0; df < 8; df++) {
+        const r = flip ? 7 - dr : dr, f = flip ? 7 - df : df;
+        const c = rows[r][f];
+        const sq = 'abcdefgh'[f] + (8 - r);
+        const light = (r + f) % 2 === 0;
+        const sel = play.sel === sq;
+        const hint = dests.has(sq), cap = caps.has(sq);
+        h += `<div class="sq ${light ? 'l' : 'd'}${sel ? ' sel' : ''}${hint ? ' hint' : ''}${cap ? ' cap' : ''}" data-plsq="${sq}" style="cursor:pointer">${c ? `<span class="${c.color === 'w' ? 'w' : 'k'}">${G[c.type]}︎</span>` : ''}${df === 0 ? `<em class="co">${8 - r}</em>` : ''}${dr === 7 ? `<em class="cf">${'abcdefgh'[f]}</em>` : ''}</div>`;
+      }
+      b.innerHTML = h;
+    }
+    function renderPlayView() {
+      renderPlayBoard();
+      if (!play) return;
+      const mv = play.g.history();
+      let txt = '';
+      for (let i = 0; i < mv.length; i += 2) txt += (i / 2 + 1) + '. ' + mv[i] + ' ' + (mv[i + 1] || '') + '  ';
+      $('playMoves').textContent = txt || 'No moves yet.';
+      $('playEval').textContent = typeof play.lastEval === 'number' ? ('Eval (White): ' + fmt(play.lastEval)) : '';
+      const st = $('playStatus');
+      if (play.resigned) st.textContent = 'You resigned — start a new game to play again.';
+      else if (play.resultText) st.textContent = play.resultText;
+      else if (play.thinking) st.textContent = 'Engine thinking…';
+      else st.textContent = play.g.turn() === play.human ? 'Your move' : 'Engine to move';
+    }
+    function newPlayGame() {
+      const pick = $('playColor').value;
+      const human = pick === 'r' ? (Math.random() < 0.5 ? 'w' : 'b') : pick;
+      play = { g: new Chess(), human, sel: null, over: false, thinking: false, resigned: false, resultText: null, lastEval: null };
+      renderPlayView();
+      if (play.human === 'b') playEngineMove();
+    }
+    async function playEngineMove() {
+      if (!play || play.over) return;
+      play.thinking = true;
+      renderPlayView();
+      const depth = +$('playDepth').value || 12;
+      const turnBefore = play.g.turn();
+      let res = null;
+      try { res = await eng(play.g, depth); } catch (e) { res = null; }
+      play.thinking = false;
+      if (!play) return;
+      if (!res || !res.m) { $('playStatus').textContent = 'Engine had no move.'; renderPlayView(); return; }
+      const req = { from: res.m.from, to: res.m.to };
+      if (res.m.promotion) req.promotion = res.m.promotion;
+      const done = play.g.move(req);
+      if (!done) { $('playStatus').textContent = 'Engine move could not be applied.'; renderPlayView(); return; }
+      play.lastEval = turnBefore === 'w' ? res.s : -res.s;
+      playSound(done.captured ? 'capture' : 'move');
+      playCheckOver();
+      renderPlayView();
+    }
+    function onPlayClick(e) {
+      if (!play || play.over || play.thinking) return;
+      if (play.g.turn() !== play.human) return;
+      const el = e.target.closest('[data-plsq]'); if (!el) return;
+      const name = el.getAttribute('data-plsq');
+      if (play.sel) {
+        const cand = play.g.moves({ square: play.sel, verbose: true }).filter(m => m.to === name);
+        if (cand.length) {
+          const mv = cand.find(m => m.promotion === 'q') || cand[0];
+          const req = { from: mv.from, to: mv.to };
+          if (mv.promotion) req.promotion = mv.promotion;
+          const done = play.g.move(req);
+          play.sel = null;
+          if (done) {
+            playSound(done.captured ? 'capture' : 'move');
+            if (playCheckOver()) { renderPlayView(); return; }
+            renderPlayView();
+            playEngineMove();
+            return;
+          }
+        }
+      }
+      const piece = play.g.get(name);
+      play.sel = (piece && piece.color === play.human) ? name : null;
+      renderPlayBoard();
+    }
+    $('playBd').onclick = onPlayClick;
+    $('playNew').onclick = () => newPlayGame();
+    $('playUndo').onclick = () => {
+      if (!play || play.thinking) return;
+      const before = play.g.history().length;
+      play.g.undo();
+      if (play.g.history().length && play.g.turn() !== play.human) play.g.undo();
+      if (play.g.history().length < before) {
+        play.over = false; play.resigned = false; play.resultText = null; play.sel = null; play.lastEval = null;
+      }
+      renderPlayView();
+    };
+    $('playHint').onclick = async () => {
+      if (!play || play.over || play.thinking || play.g.turn() !== play.human) return;
+      try {
+        const r = await eng(play.g, +$('playDepth').value || 12);
+        if (r && r.m) {
+          play.sel = r.m.from;
+          $('playStatus').textContent = 'Hint: ' + r.m.san + ' (' + r.m.from + ' to ' + r.m.to + ')';
+          renderPlayBoard();
+        }
+      } catch (e) { /* keep playing */ }
+    };
+    $('playResign').onclick = () => {
+      if (!play || play.over) return;
+      play.over = true; play.resigned = true; play.sel = null;
+      renderPlayView();
+    };
+    newPlayGame();
 
     function renderTraining() {
       const plan = mergePlan(loadHistory());
