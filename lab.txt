@@ -243,8 +243,85 @@ F36. PORT GENSFEN INTO ROOKCHESS (code experiment, bigger)
     pipeline on our own distribution. This is A5 done properly;
     only worth it if F33 shows gensfen throughput >> rookmatch2.
 
+G. RESEARCH: HOW STOCKFISH TRAINS (added 2026-12-13)
+---------------------------------------------------
+We train our own way (custom CPU trainer in src/train.rs). Before scaling
+any of A-F further, study how the reference implementation does it and
+diff ours against it. Each item ends with a concrete diff-list or a
+ready-to-run experiment; findings get appended to discoveries.txt.
+
+G1. DATASET DOCTRINE (nnue-pytorch wiki: Training-datasets)
+    - "Better evaluations don't always give better results... tradeoff
+      between quality and learnability. Good datasets chosen empirically."
+      (Our eval-DB fine-tune: val loss up, Elo -48. Same lesson,
+      independently measured.)
+    - SF's own generator: self-play, depth 9 ("sweet spot", not deeper),
+      random_multi_pv 4 diff 100, noob_3moves book, billions of positions.
+    - Lc0-derived data (rescored by SF) beats SF-generated; practice is
+      CURRICULUM: train on SF data first, then retrain the good net on
+      Lc0-derived data. Our stack mixes simultaneously.
+    - G1a EXPERIMENT: sequential curriculum — pretrain on test80, then
+      fine-tune on Jan+chessmont at lr 5e-5 x1ep; SPRT vs champion.
+    - G1b EXPERIMENT: reverse order (human games first, test80 second).
+
+G2. LOSS DIFF vs nnue-pytorch (renorm)
+    Ours (train.rs target/sf_loss_grad): plain blend
+    lambda*win(cp) + (1-lambda)*result, NO renormalization.
+    nnue-pytorch's SF loss renormalizes when eval and result disagree
+    in sign. Task: read their exact renorm formula (loss.py), implement
+    behind it, SPRT400 vs champion. [experiment]
+
+G3. QUANTIZATION GAP measurement
+    Our format is QA=255/QB=64 post-training quantization. Measure the
+    float->quantized val-loss gap (evalnet on an oldposv8 slice, float
+    path vs shipped net). If material, study serialize.py scaling/
+    clipping and try QAT-style finetune or wider QB.
+
+G4. RECIPE STUDY (nettest threats.yaml + testing.yaml)
+    Tabulate SF's actual numbers: dataset sizes, epoch sizes, batch
+    sizes, LR schedules, restarts, eval_save intervals, and the TESTING
+    stage (fastchess SPRT bounds/TCs/games used to accept nets).
+    Diff against our defaults (batch 4096, epoch=material/0.12,
+    warmup+cosine, SPRT elo0=0/elo1=10 @20ms). Every >2x delta becomes
+    a candidate experiment with our trainer's equivalent flag.
+
+G5. DATA GENERATION STUDY (SF tools branch)
+    generate_training_data usage at scale: fixed depth vs fixed nodes
+    (nodes5000pv2_UHO), random_multi_pv, book selection (noob 3moves,
+    DFRC, UHO), TB usage, eval_limit filtering. Map each knob onto
+    the F33-F36 gensfen pilot parameters.
+
+G6. ARCHITECTURE EVOLUTION STUDY (SF net history)
+    Width growth 1024->3072, LayerStacks, dual nets, SCReLU+SIMD.
+    For each: problem solved, TC where it won/lost, CPU cost.
+    Output: ranked architecture experiments feasible in our CPU
+    trainer (feeds B7-B11 with honest expectations).
+
+G7. REGRESSION-TESTING METHODOLOGY (fishtest / SF CI)
+    How SF decides a change is real: SPRT bounds, LTC confirmation,
+    multi-seed discipline. Deliverable: recalibrate our promotion bar
+    (e.g. regression-style bounds for search changes vs elo0=0/elo1=10
+    for nets) and document it in lab.txt's standard loop.
+
+G8. BULLET PROGRESSION STUDY (jw1912/bullet examples/progression)
+    Staged growth: simple (768->N)x2->1 first, then input buckets,
+    output buckets, extra layers. Our trainer can't grow architecture
+    mid-run; the cheap analogue is G1's two-phase data curriculum.
+    Document whether a from-scratch staged run beats our init-based
+    recipe enough to justify implementing growth in train.rs.
+
+FINDINGS LOG (append dated one-liners as research lands)
+---------------------------------------------------------
+2026-12-13: SF generation sweet spot is depth 9, not deeper.
+2026-12-13: SF practice = SF data first, Lc0-rescored data second
+  (sequential curriculum), not simultaneous mix. -> G1a/G1b.
+2026-12-13: Our SF loss has no renorm; nnue-pytorch does. -> G2.
+2026-12-13: "Better evaluations don't always give better results...
+  quality vs learnability tradeoff" (SF wiki) = our eval-DB lesson.
+
 ORDER OF ATTACK (suggested)
 ---------------------------
+0. G2 + G3 (loss renorm diff, quantization gap) — cheap, may unlock all.
 1. C22 (noise floor) — calibrate every other verdict. 10 min.
 2. A1/A2 puzzles verdict (running) -> C12-C21 cheap dials in a batch.
 3. A3 full test80 -> then B7/B8 with the scaled data if A3 shows headroom.
