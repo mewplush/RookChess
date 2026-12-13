@@ -186,6 +186,15 @@ format compatibility (their nets are Stockfish-format k-p_256x2-32-32,
 ours are RKNUE4 HalfKA): we borrow the DATA GENERATION only, train with
 our own trainer. Their learn/RL loop in their ecosystem is NOT adopted.
 
+FireFather forks (checked 2026-12-13):
+- sf-nnue-aio (maintained to 2023): optimized nodchip fork. Its gensfen
+  binary (no-nnue.nnue-gen-sfen-from-original-eval) adds SyzygyPath
+  support during generation and use_draw flags. Prefer this binary for
+  F33/F34 over the 2020 release.
+- nnue-gui: Windows GUI wrapper around nodchip's binaries. Manual-run
+  convenience only; our UCI-piped scripts do the same job automated.
+  Not adopted.
+
 How gensfen actually works (from src/learn/learner.cpp at that tag):
 - `gensfen depth D loop N output_file ...` — loop counts POSITIONS
   written (get_next_loop_count() per record in flush_psv), not games.
@@ -209,9 +218,12 @@ F33. PILOT (30 min, do this first)
     Position::sfen_pack in the tag's source; sanity-check decoded
     boards with python-chess + material-correlation POV check on the
     eval sign, convert_evals.py style). Deliverable decides F34/F35.
+    The sf-nnue-aio optimized gensfen binary is an acceptable substitute
+    for the pilot (same packed format family; verify in the pilot).
 
 F34. PRODUCTION GEN RUN, HCE LABELS AS-IS
-    gensfen depth 8 loop 3000000 (Threads 4, Hash 1024), convert packed
+    gensfen depth 8 loop 3000000 (Threads 4, Hash 1024, SyzygyPath set
+    to our syzygy folder for TB-accurate endgame results), convert packed
     records -> TSV (eval stm->White POV, result stm->White), stack
     oldpos+Jan+test80+gensfen@1.0 (gensfen replaces chessmont_sf slot),
     lr 1e-4 x2, SPRT400 vs RKNUE8.
