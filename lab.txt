@@ -333,6 +333,12 @@ FINDINGS LOG (append dated one-liners as research lands)
   small scale lose Elo vs simpler ones; (2) widen layer 1 before adding
   layers — extra layers need SIMD+quant care to not lose on speed.
   -> H1/H2/H3; our L2/L3 stack is exactly the suspect pattern.
+2026-12-13: SF transitioned 256x2-32-32 -> 1024x2-8-32-1 (wider first
+  layer, NARROWER middle). Factorizer mainly helps early training
+  (nnue.md "real effect"); ours already disables it post-init. -> I1/I12.
+2026-12-13: SF LayerStacks = full subnetworks per piece-count bucket,
+  initialized identically per stack. -> I5. Threats: i8 FT weights,
+  memory bandwidth is the binding cost. -> I6.
 2026-12-13: SF hybrid eval (NNUE only on balanced material, HCE
   elsewhere) gained ~20 Elo + 10% speed in 2020. -> H4 (no retrain).
 2026-12-13: HalfKAv2 feeds feature-transformer outputs directly to
@@ -403,6 +409,95 @@ H8. LTC CONFIRMATION PROTOCOL (methodology)
     20ms H1 AND non-negative 100ms @1040 (RKNUE8 passed both: +19.8 /
     +8.0). For arch changes (H1/H2) add a 500ms spot check (200 games)
     to separate eval quality from speed tax before judging.
+
+I. RESEARCH-DERIVED EXPERIMENTS II (added 2026-12-13, second sweep)
+-----------------------------------------------------------------
+Sources: nnue-pytorch docs/nnue.md (architecture guide), bullet
+docs/1-basics.md, CPW Stockfish NNUE. Why each one, briefly:
+
+I1. WIDE SINGLE-LAYER LADDER (from-scratch)
+    Why: bullet trap #2 + nnue.md: SF itself went 256x2-32-32 ->
+    1024x2-8-32-1 (wider first layer, NARROWER middle). Extra layers
+    gain at fixed nodes but lose on speed; most knowledge is in L1.
+    Test (a) H512 -> 32 -> 1 (drop our L3), (b) H512 -> 1 direct.
+    From-scratch only (arch-locked init unusable): stacked sources,
+    lr 3e-4 x4ep watching val loss; judge SPRT400 + NPS at 20/100ms.
+
+I2. KING BUCKETS 32 -> 10 (from-scratch)
+    Why: bullet: "You won't have enough data for HalfKA at first (or
+    perhaps ever); custom bucket schemes serve better with less data."
+    Fewer buckets = more data per feature at our 15M-row scale.
+    BUCKETS const in nnue.rs + train.rs; factorizer stays on.
+
+I3. PLAIN 768 PERSPECTIVE BASELINE (from-scratch)
+    Why: bullet's step-0 architecture. No king buckets at all:
+    much faster inference, far fewer features to overfit. If it lands
+    within ~30 Elo of champion, its NPS at blitz TCs might win on the
+    bot-clock ladder even if it loses at movetime 20.
+
+I4. DUAL-NET DEPTH SWITCHING (SF big/small net analogue)
+    Why: SF selects small net for low node counts, big net deeper.
+    Train H128 on stacked sources (fast, weak), engine code: eval
+    picks small net above ply/depth threshold, RKNUE8 below it.
+    The small net's speed at shallow depths buys depth where it counts.
+    Code: nnue.rs load two nets + search-side switch. SPRT ladder.
+
+I5. LAYERSTACKS-LITE (per-bucket L2/L3)
+    Why: nnue.md multiple-subnetworks section: SF evolved output
+    buckets into full per-material subnetworks, initializing stacks
+    IDENTICALLY (or factorizer on L1). Ours switches only final
+    weights by bucket. Test: switch L2/L3 weights by OB bucket too.
+    From-scratch; identical-init stacks per the doc's advice.
+
+I6. THREAT FEATURES, LITE (pawn-pair PP_3Wide first)
+    Why: Full_Threats is SF's biggest feature win but expensive;
+    PP_3Wide pawn-pair features are the cheap subset (i8 FT weights,
+    memory bandwidth is the real cost per nnue.md). Spike first:
+    document feature count + update cost, then a from-scratch run
+    with PP_3Wide only. (King-attack features are redundant: eval is
+    never called in check — nnue.md confirms no gain there.)
+
+I7. SEED LOTTERY (best-of-N selection, done honestly)
+    Why: C22 measured seed variance at -13 Elo for seed42 vs seed7
+    champion. If run-to-run spread is real (±13), best-of-4 seeds
+    selected by SPRT400 screen + confirmed on a FRESH SPRT (different
+    seed, full 357-opening pool) buys ~+10 with zero recipe changes.
+    SF wiki explicitly recommends multiple seeds for variance.
+    NEVER confirm the winner on the same games used to select it.
+
+I8. QUANTIZATION-AWARE FINISH (conditional on G3)
+    Why: nnue.md "accounting for quantization in the trainer" —
+    range clipping inside the optimizer. Only if G3 measures a
+    material float->quantized val gap: fake-quant forward for the
+    final epoch, then export. Otherwise skip (gap likely negligible
+    at QA=255/QB=64 for a 3-layer net).
+
+I9. RULE50 EVAL TAPER (SF evaluate() wrapper trick)
+    Why: CPW notes SF scales eval toward zero as rule50_count grows
+    (drawishness the net can't see from features alone — our net gets
+    no halfmove input either). Check eval.rs finish(): if no taper,
+    add one behind a Params knob, SPRT400. Search-side only, cheap.
+
+I10. LTC SPOT-CHECK OF HISTORY (methodology calibration)
+    Why: SF merges nets on LTC wins. We have never measured our own
+    STC->LTC transfer. Run RKNUE8 vs bake_sf @500ms, 200 games, once:
+    calibrates how much to trust 20ms verdicts for future promotions
+    (RKNUE8 was +19.8@20ms H1, +8.0@100ms — is 500ms ~0 or ~+15?).
+
+I11. BINPACK-DIRECT TRAINER LOADING (engineering)
+    Why: A3 needs 40M-row indexing in RAM (~4 GB, slow). sfbinpack
+    is already a dependency; streaming binpack like nnue-pytorch's
+    C++ loader (whole-batch preparation, interleaved sources) removes
+    the TSV index wall and enables 100M+ row epochs if A3 shows
+    data scale helps at all. Measure indexing time first (A3 train log).
+
+I12. FACTORIZER ABLATION (from-scratch runs only)
+    Why: nnue.md "real effect": helps early, "quickly becomes
+    unimportant... can be removed to gain training speed."
+    Our trainer already switches it off after init-load (train.rs
+    model.factor=false post-init), so fine-tunes never had it.
+    For from-scratch arch runs (I1-I3, I5, I6): test always-on vs
+    on-first-epoch-only vs off as a controlled variable.
 
 ORDER OF ATTACK (suggested)
 ---------------------------
