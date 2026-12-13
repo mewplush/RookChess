@@ -46,6 +46,9 @@ def record(line):
     """-> (fen4, cp_raw, white_to_move, material_diff_white_minus_black) or None."""
     d = loads(line)
     fen = d["fen"]
+    board_str = fen.split(" ")[0]
+    if board_str.count("K") != 1 or board_str.count("k") != 1:
+        return None  # analysis-board setups without both kings break NNUE indexing
     best = None
     for e in d["evals"]:
         k = (e["depth"], e.get("knodes", 0))
