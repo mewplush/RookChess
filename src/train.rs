@@ -1162,6 +1162,8 @@ struct Opt {
     batch: usize,
     shuffle_buffer: usize,
     lambda: f32,
+    lambda_start: Option<f32>,
+    lambda_end: Option<f32>,
     wd: f32,
     limit: usize,
     threads: usize,
@@ -1197,6 +1199,8 @@ fn parse_args(args: &[String]) -> Opt {
         batch: 4096,
         shuffle_buffer: 262_144,
         lambda: 0.9,
+        lambda_start: None,
+        lambda_end: None,
         wd: 1e-4,
         limit: 0,
         threads: thread::available_parallelism().map(|n| n.get().saturating_sub(1)).unwrap_or(3).clamp(1, 64),
@@ -1216,6 +1220,8 @@ fn parse_args(args: &[String]) -> Opt {
             "--batch" => opt.batch = flag(args, &mut i, "--batch"),
             "--shuffle-buffer" => opt.shuffle_buffer = flag(args, &mut i, "--shuffle-buffer"),
             "--lambda" => opt.lambda = flag(args, &mut i, "--lambda"),
+            "--lambda-start" => opt.lambda_start = Some(flag(args, &mut i, "--lambda-start")),
+            "--lambda-end" => opt.lambda_end = Some(flag(args, &mut i, "--lambda-end")),
             "--wd" => opt.wd = flag(args, &mut i, "--wd"),
             "--limit" => opt.limit = flag(args, &mut i, "--limit"),
             "--keep-frac" => opt.keep_frac = flag(args, &mut i, "--keep-frac"),
@@ -1245,7 +1251,21 @@ fn parse_args(args: &[String]) -> Opt {
     if !(0.0..=0.1).contains(&opt.val_tol) { die("val-tol must be between 0 and 0.1"); }
     if opt.epochs == 0 || opt.batch == 0 || opt.threads == 0 || opt.shuffle_buffer == 0 { die("epochs, batch, shuffle-buffer and threads must be at least 1"); }
     if !(0.0..=1.0).contains(&opt.lambda) { die("lambda must be between 0 and 1"); }
+    if let Some(v) = opt.lambda_start { if !(0.0..=1.0).contains(&v) { die("lambda-start must be between 0 and 1"); } }
+    if let Some(v) = opt.lambda_end { if !(0.0..=1.0).contains(&v) { die("lambda-end must be between 0 and 1"); } }
     opt
+}
+
+/// Effective lambda at a training step: linear schedule from lambda_start
+/// to lambda_end over the whole run when both are set, else constant lambda.
+fn lambda_at(lambda: f32, start: Option<f32>, end: Option<f32>, step: u32, total: u32) -> f32 {
+    match (start, end) {
+        (Some(s), Some(e)) => {
+            let f = (step as f32 / total.max(1) as f32).min(1.0);
+            s + (e - s) * f
+        }
+        _ => lambda,
+    }
 }
 
 fn consume_batch(model: &mut Model, grads: &mut [Grad], samples: &[Sample], lambda: f32, mode: LossMode, lr: f32, step: u32, wd: f32) -> f32 {
@@ -1390,7 +1410,7 @@ pub fn train(args: &[String]) {
                 start_losses.push(None);
                 continue;
             }
-            let sc = validate(&start, set, opt.lambda);
+            let sc = validate(&start, set, opt.lambda_end.unwrap_or(opt.lambda));
             eprintln!("baseline [{name}]  val loss {:.4}  mae {:.1} cp  sign {:.1}%", sc.loss, sc.mae, sc.sign * 100.0);
             if sc.loss.is_finite() {
                 start_losses.push(Some(sc.loss));
@@ -1431,7 +1451,8 @@ pub fn train(args: &[String]) {
             for batch in rx {
                 step += 1;
                 lr = lr_at(opt.lr, step, total_steps);
-                let loss = consume_batch(&mut model, &mut grads, &batch, opt.lambda, opt.loss, lr, step, opt.wd);
+                let eff_lambda = lambda_at(opt.lambda, opt.lambda_start, opt.lambda_end, step, total_steps);
+                let loss = consume_batch(&mut model, &mut grads, &batch, eff_lambda, opt.loss, lr, step, opt.wd);
                 loss_sum += loss as f64;
                 loss_n += 1;
                 done += batch.len();
@@ -1458,7 +1479,7 @@ pub fn train(args: &[String]) {
                 src_losses.push(None);
                 continue;
             }
-            let sc = validate(&net, set, opt.lambda);
+            let sc = validate(&net, set, opt.lambda_end.unwrap_or(opt.lambda));
             eprintln!(
                 "epoch {epoch}  [{name}]  val loss {:.4}  mae {:.1} cp  sign {:.1}%  ({} held-out positions)",
                 sc.loss, sc.mae, sc.sign * 100.0, set.len()
