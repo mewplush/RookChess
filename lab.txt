@@ -329,9 +329,80 @@ FINDINGS LOG (append dated one-liners as research lands)
 2026-12-13: Our SF loss has no renorm; nnue-pytorch does. -> G2.
 2026-12-13: "Better evaluations don't always give better results...
   quality vs learnability tradeoff" (SF wiki) = our eval-DB lesson.
+2026-12-13: bullet beginner traps: (1) SF architectures parodied at
+  small scale lose Elo vs simpler ones; (2) widen layer 1 before adding
+  layers — extra layers need SIMD+quant care to not lose on speed.
+  -> H1/H2/H3; our L2/L3 stack is exactly the suspect pattern.
+2026-12-13: SF hybrid eval (NNUE only on balanced material, HCE
+  elsewhere) gained ~20 Elo + 10% speed in 2020. -> H4 (no retrain).
+2026-12-13: HalfKAv2 feeds feature-transformer outputs directly to
+  output (PSQT path) for unbalanced-material learning. -> H5 audit.
 2026-12-13: G2 closed — LossParams constants match exactly; no renorm
   in current nnue-pytorch. Their LambdaConfig (lambda=1.0 default +
   schedule + jitter) is the new lead. -> G2b.
+
+H. RESEARCH-DERIVED EXPERIMENTS (added 2026-12-13, second sweep)
+-----------------------------------------------------------------
+Sources: bullet docs/1-basics.md ("Beginner Traps"), CPW Stockfish NNUE.
+
+H1. SINGLE-HIDDEN-LAYER WIDE (bullet trap #2, inverted)
+    Bullet: "Usually more beneficial to just increase the size of the
+    first hidden layer (up to at least 1024) than to add further layers;
+    further layers gain at fixed nodes but lose Elo to the speed hit."
+    Ours: H=256 pairwise + L2=32 + L3=16 (three layers).
+    Experiment: H=512, NO L2/L3 (single hidden layer -> output buckets),
+    trainer+inference arch change, from-scratch training (init is
+    arch-locked). From-scratch recipe is untested territory: start
+    lr 3e-4 x4 epochs on stacked sources, watch val loss per epoch.
+    Judge on TC ladder 20/100ms + NPS report.
+
+H2. KING BUCKETS 32 -> 10 (bullet trap #1)
+    Bullet: "You won't have enough data for HalfKA/HalfKP at first
+    (or perhaps ever); custom bucket schemes serve better with less data."
+    Our BUCKETS=32 with factorizer on. Experiment: BUCKETS=10 (SF later
+    nets use ~10 king regions), from-scratch, same recipe as H1 baseline
+    vs champion. Cheaper inference refreshes too (fewer bucket tables).
+
+H3. PLAIN 768 PERSPECTIVE (progression step 0)
+    Bullet's recommended starting point: 768 stm-relative inputs,
+    no king buckets. As a sanity baseline at our data scale it may
+    surprise (much faster NPS, less overfit). From-scratch, stacked
+    sources. If it lands within ~20 Elo of champion at 20ms, the
+    speed headroom is interesting for the app/bot fast TCs.
+
+H4. HYBRID NNUE/HCE BY MATERIAL BALANCE (SF 2020 trick: +20 Elo there)
+    Stockfish ran NNUE only on balanced-material positions and HCE
+    elsewhere: faster AND stronger (NNUE extrapolates badly in won/lost
+    setups; HCE is honest there). Ours has hce() fallback already.
+    Experiment: search-side switch in eval path (threshold on material
+    imbalance, expose as Params knob), SAME RKNUE8 net, no retraining.
+    SPRT400 vs champion. Cheapest item in this section — do first.
+
+H5. PSQT PATH AUDIT (verification, not an experiment)
+    Trainer forward includes a psq term (train.rs psq/psq_s). Verify
+    inference (nnue.rs) applies the identical term from the exported
+    net; if missing/mismatched that's a free bug-fix gain. HalfKAv2
+    feeds feature-transformer outputs directly to the output for
+    exactly this unbalanced-material reason.
+
+H6. LAYERSTACKS-LITE (per-bucket L2/L3 weights)
+    SF evolved output buckets (ours: only final weights switch) into
+    full subnetworks per material bucket. Experiment: switch L2/L3
+    weights by OB bucket too. Code change both sides + from-scratch.
+
+H7. SF-AGREEMENT DIAGNOSTIC (meta-experiment, ~15 min CPU)
+    For saved nets (bake_sf, RKNUE7, RKNUE8, ft_evaldb, lich2018only):
+    measure move agreement with SF16 @depth12 on 500 opening-pool
+    positions + mean |cp diff| vs SF. Correlate with known Elo.
+    Settles "closer to SF = stronger?" with our own nets as data points.
+    (Prediction from eval-DB lessons: agreement peaks nowhere near
+    the strongest net.)
+
+H8. LTC CONFIRMATION PROTOCOL (methodology)
+    SF merges nets on LTC SPRT wins, not STC. Adopt: promotions require
+    20ms H1 AND non-negative 100ms @1040 (RKNUE8 passed both: +19.8 /
+    +8.0). For arch changes (H1/H2) add a 500ms spot check (200 games)
+    to separate eval quality from speed tax before judging.
 
 ORDER OF ATTACK (suggested)
 ---------------------------
@@ -343,3 +414,6 @@ ORDER OF ATTACK (suggested)
 5. A4/A5 (the expensive data programmes) only with a free weekend.
 6. F33 gensfen pilot anytime (30 min, just the 2.5 MB release download)
    — decides whether F34/F35/F36 are worth it.
+7. H4 hybrid eval switch (no retrain, quick SPRT) + H7 SF-agreement
+   diagnostic (cheap, informs the width debate with our own nets).
+8. H1/H2 architecture variants only after A3-scale data exists.
