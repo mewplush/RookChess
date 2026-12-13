@@ -58,6 +58,8 @@ BATCHES = {
             init=str(ROOT / "nets" / "mix_3src_t80_lr4.bin")),
         exp("A6", "camp_a6_evaldb01",
             sources=STACK + [f"{DATA / 'evaldb.tsv'}@0.1"]),
+    ],
+    3: [
         exp("A3", "camp_a3_t80full",
             sources=[STACK[0], STACK[1], STACK[2], f"{DATA / 't80_full.tsv'}@1.0"]),
         exp("A4", "camp_a4_deepelite",
@@ -96,9 +98,12 @@ def log_disc(line):
 
 
 def recorded(eid):
+    # Only count a recorded experiment if it produced a net (sha= present);
+    # TRAIN FAILED lines must not block a retry after data prep.
     if not DISC.exists():
         return False
-    return re.search(rf"^\[.*\]\s+{re.escape(eid)}\s", DISC.read_text(encoding="utf-8", errors="replace"), re.M) is not None
+    text = DISC.read_text(encoding="utf-8", errors="replace")
+    return re.search(rf"^\[.*\]\s+{re.escape(eid)}\s.*sha=", text, re.M) is not None
 
 
 def parse_result(text):
