@@ -173,7 +173,7 @@ def run_experiment(e):
             log_disc(f"[{stamp}] {eid} {name} sha={sha16(net)} SPRT400 PARSE-FAIL")
             return
         note = f"400: {elo} CI [{ci}]"
-        if float(elo) > 10:
+        if float(elo) > 5:
             js = find_jsonl(f"campaign_{name}")
             if js:
                 text2 = run_sprt(name, folder, 1040, resume=js)

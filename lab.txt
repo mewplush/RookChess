@@ -12,8 +12,9 @@ HOW TO RUN ANY OF THESE (the standard loop)
    matching-H exe, bench-sanity (NNUE must load; wrong H = silent HCE).
 3. SPRT screening: 400 games @20ms vs the current champion
    (tools/sprt.py, 200 openings, --no-fens, absolute exe paths!).
-4. Only if point estimate > +10: extend the SAME sprt with --resume to
-   1040 games. Promote only on H1 acceptance or CI excluding 0.
+4. Only if point estimate > +5: extend the SAME sprt with --resume to
+   1040+ games (make sure trends are real, not opening noise).
+   Promote only on H1 acceptance or CI excluding 0.
 5. Record net + match in nets/MANIFEST.md the same day.
 6. Promotion (only on a confirmed win): new engines/RKNUE<N>/ folder,
    UCI id rename + rebuild + bench-identical check, copy exe+net into
