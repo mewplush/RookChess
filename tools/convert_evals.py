@@ -49,6 +49,8 @@ def record(line):
     board_str = fen.split(" ")[0]
     if board_str.count("K") != 1 or board_str.count("k") != 1:
         return None  # analysis-board setups without both kings break NNUE indexing
+    if sum(ch.isalpha() for ch in board_str) > 32:
+        return None  # over-full setups overflow the 32-slot feature arrays
     best = None
     for e in d["evals"]:
         k = (e["depth"], e.get("knodes", 0))

@@ -177,12 +177,16 @@ pub(crate) fn features(board: &Board) -> Feat {
         let pc = board.piece_on(sqb).unwrap();
         let c = board.color_on(sqb).unwrap();
         if let Some(i) = feature(kw, Color::White, pc, c, sq) {
-            f.white[f.nw as usize] = i as u16;
-            f.nw += 1;
+            if (f.nw as usize) < f.white.len() {
+                f.white[f.nw as usize] = i as u16;
+                f.nw += 1;
+            }
         }
         if let Some(i) = feature(kb, Color::Black, pc, c, sq) {
-            f.black[f.nb as usize] = i as u16;
-            f.nb += 1;
+            if (f.nb as usize) < f.black.len() {
+                f.black[f.nb as usize] = i as u16;
+                f.nb += 1;
+            }
         }
     }
     f
