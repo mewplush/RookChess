@@ -264,12 +264,23 @@ G1. DATASET DOCTRINE (nnue-pytorch wiki: Training-datasets)
       fine-tune on Jan+chessmont at lr 5e-5 x1ep; SPRT vs champion.
     - G1b EXPERIMENT: reverse order (human games first, test80 second).
 
-G2. LOSS DIFF vs nnue-pytorch (renorm)
-    Ours (train.rs target/sf_loss_grad): plain blend
-    lambda*win(cp) + (1-lambda)*result, NO renormalization.
-    nnue-pytorch's SF loss renormalizes when eval and result disagree
-    in sign. Task: read their exact renorm formula (loss.py), implement
-    behind it, SPRT400 vs champion. [experiment]
+G2. LOSS DIFF vs nnue-pytorch — CLOSED 2026-12-13 (no diff)
+    Ours (train.rs target/sf_loss_grad) already mirrors nnue-pytorch's
+    LossParams constants EXACTLY (in/out offsets+scalings, pow_exp
+    2.434..., qp_asymmetry 0.2286..., w1=0, w2=0.5 — verified against
+    model/config.py). No "renorm" symbol exists in current
+    nnue-pytorch (train.py, trainer/engine.py, model/config.py
+    searched 2026-12-13); the plain lambda blend IS their formula.
+    No code change needed here.
+
+G2b. LAMBDA SCHEDULE + JITTER (new, from LambdaConfig in model/config.py)
+    Their current default: lambda=1.0 with optional start_lambda ->
+    end_lambda schedule, per-sample jitter (std 0.0035) and per-batch
+    jitter (std 0.007, decay 0.999), plus a lambda cycle (warmup 25%,
+    delta -0.3 at peak). Our sweep so far: flat 0.8/0.9/0.95 all within
+    noise. Experiment: implement scheduled lambda (e.g. 1.0 -> 0.7
+    linear over training) + per-sample jitter in train.rs behind flags,
+    stacked recipe, SPRT400 vs champion. Needs a small trainer patch.
 
 G3. QUANTIZATION GAP measurement
     Our format is QA=255/QB=64 post-training quantization. Measure the
@@ -318,6 +329,9 @@ FINDINGS LOG (append dated one-liners as research lands)
 2026-12-13: Our SF loss has no renorm; nnue-pytorch does. -> G2.
 2026-12-13: "Better evaluations don't always give better results...
   quality vs learnability tradeoff" (SF wiki) = our eval-DB lesson.
+2026-12-13: G2 closed — LossParams constants match exactly; no renorm
+  in current nnue-pytorch. Their LambdaConfig (lambda=1.0 default +
+  schedule + jitter) is the new lead. -> G2b.
 
 ORDER OF ATTACK (suggested)
 ---------------------------
