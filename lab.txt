@@ -177,6 +177,60 @@ RESEARCH NOTES (2026-12-13)
   Everything we do is the small-data regime: distribution and recipe
   choices dominate architecture choices until data scales (see A3/B7).
 
+F. SELF-PLAY GENERATION VIA NODCHIP GENSFEN (added 2026-12-13)
+-----------------------------------------------------------------
+Source: nodchip/Stockfish release "stockfish-nnue-2020-05-30"
+(https://github.com/nodchip/Stockfish/releases/tag/stockfish-nnue-2020-05-30)
+— one 2.5 MB .7z with the gensfen/learn binaries. No chess-nnue engine
+format compatibility (their nets are Stockfish-format k-p_256x2-32-32,
+ours are RKNUE4 HalfKA): we borrow the DATA GENERATION only, train with
+our own trainer. Their learn/RL loop in their ecosystem is NOT adopted.
+
+How gensfen actually works (from src/learn/learner.cpp at that tag):
+- `gensfen depth D loop N output_file ...` — loop counts POSITIONS
+  written (get_next_loop_count() per record in flush_psv), not games.
+- Each game: self-play from startpos at search depth D..D2 (random per
+  ply), with random moves injected (random_move_minply/maxply/count),
+  positions buffered per game, written at game end with the game result
+  propagated backwards (win/loss/draw relative to side to move).
+- Records are PACKED SFEN (binary), plus the generation eval (score)
+  and game_result. write_minply/write_maxply window which plies are
+  kept; eval_limit drops positions with |eval| above the limit;
+  a 64M-entry hash dedups positions across the whole run.
+- Internal multithreading via the normal Threads UCI option.
+
+F33. PILOT (30 min, do this first)
+    Download the 2.5 MB release, extract
+    stockfish.nnue-gen-sfen-from-original-eval.exe, run:
+      setoption Hash 1024        (NOT 32768 — this box has 15 GB RAM)
+      setoption Threads 4
+      gensfen depth 8 loop 20000 output_file_name pilot.bin
+    Measure records/sec. Write a packed-SFEN parser (layout from
+    Position::sfen_pack in the tag's source; sanity-check decoded
+    boards with python-chess + material-correlation POV check on the
+    eval sign, convert_evals.py style). Deliverable decides F34/F35.
+
+F34. PRODUCTION GEN RUN, HCE LABELS AS-IS
+    gensfen depth 8 loop 3000000 (Threads 4, Hash 1024), convert packed
+    records -> TSV (eval stm->White POV, result stm->White), stack
+    oldpos+Jan+test80+gensfen@1.0 (gensfen replaces chessmont_sf slot),
+    lr 1e-4 x2, SPRT400 vs RKNUE8.
+    Hypothesis: HCE-labelled self-play positions are still useful
+    distribution-wise; the game results carry the signal.
+
+F35. SAME POSITIONS, SF16 RELABEL (the A5 distillation, nodchip-sourced)
+    Take F34's positions, ignore gensfen evals, label with SF16 @20000
+    nodes (puzzle-labelling pipeline), result from gensfen game_result.
+    Stack @1.0 as F34 but with SF labels. Direct A/B vs F34 isolates
+    label quality on identical positions.
+
+F36. PORT GENSFEN INTO ROOKCHESS (code experiment, bigger)
+    Add a batch self-play generator to our engine: internal search loop
+    (no UCI move-by-move overhead), random-move injection, position
+    dedup hash, records = FEN + RKNUE8 eval + result. Then F35 relabel
+    pipeline on our own distribution. This is A5 done properly;
+    only worth it if F33 shows gensfen throughput >> rookmatch2.
+
 ORDER OF ATTACK (suggested)
 ---------------------------
 1. C22 (noise floor) — calibrate every other verdict. 10 min.
@@ -184,3 +238,5 @@ ORDER OF ATTACK (suggested)
 3. A3 full test80 -> then B7/B8 with the scaled data if A3 shows headroom.
 4. D24/D26/D28 (bot-TC and book: direct lichess-rating levers).
 5. A4/A5 (the expensive data programmes) only with a free weekend.
+6. F33 gensfen pilot anytime (30 min, just the 2.5 MB release download)
+   — decides whether F34/F35/F36 are worth it.
