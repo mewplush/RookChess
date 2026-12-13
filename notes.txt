@@ -1,0 +1,138 @@
+RookCoach — plans & backlog
+===========================
+Written 2026-12-13, while the engine side is on autopilot.
+
+THE TWO GOALS
+-------------
+1. Bot (RookChessBot on Lichess, ~2600 blitz and climbing): push to 2800.
+2. RookCoach app: make it a serious personal coach to take YOU to 1000 on
+   Chess.com. The app is local-first (no accounts, no uploads, std-only
+   server, everything embedded in one HTML file).
+
+Where the engine stands: RKNUE8 is live on the bot
+(oldposv8 + Jan-2018 [%eval] + chessmont_sf + test80 8M, lr 1e-4).
+Estimated ~+195 Elo over the original base at 20ms. See the engine repo's
+nets/MANIFEST.md for every match. Every new champion gets moved into
+RookLichess/lichess-bot/engines/ the same day (backups kept, gm2001 book
+untouched) — that's part of the promotion checklist now.
+
+IN FLIGHT RIGHT NOW
+-------------------
+[ ] Lichess eval-DB fine-tune test: downloading a 4 GiB prefix of
+    lichess_db_eval.jsonl.zst, converting ~3M depth>=20 quiet positions,
+    fine-tuning FROM the RKNUE8 net (--lambda 1.0, gentle lr), SPRT vs RKNUE8.
+    If it wins: extend games, then promote via the usual procedure.
+
+APP BACKLOG — OPENINGS (the big new workstream)
+-----------------------------------------------
+Source: https://github.com/lichess-org/chess-openings (CC0, public domain).
+Local copy already in the engine repo at tools/openings_src/*.tsv:
+3,870 openings, fields eco / name / pgn. Lichess also publishes a dist/
+build adding `uci` and `epd` columns per opening (generate locally with
+python-chess via their Makefile, or hand-roll the replay).
+
+[ ] Replace the app's tiny hand-written opening dictionary with the full
+    dataset, embedded in coach.html (~250-400 KB JSON/TSV-as-JS, parsed at
+    load). Classification the lichess way: replay the game and walk
+    backwards to the last named position (handles transpositions).
+    Implementation sketch: precompute position-key -> opening at build
+    time? No build step in the app — do it in JS at load: replay each
+    opening line once, map final-position FEN (first 4 fields) -> name,
+    plus longest-prefix SAN match as fallback. Show ECO code too.
+[ ] "Book exit" marker in Review: first move that leaves all known opening
+    lines gets a flag ("out of book at move N — this is where prep ended").
+    Shows exactly where theory stopped and improvisation began.
+[ ] Opening explorer panel in Review: at the current position, list the
+    named openings that reach it and their main continuations (from the
+    dataset lines), clickable to jump.
+[ ] Opening trainer mode (Chessigma-style, the 1000-Elo feature):
+    pick an opening (yours from repertoire stats, below), play White/Black
+    against the dataset line continuations + engine replies, spaced
+    repetition per opening (remembered openings = longer gaps).
+[ ] Repertoire stats in Games/Training: per-opening games, W/D/L and
+    accuracy from the saved library; surface the weakest opening in the
+    Coach Plan ("your Sicilian as Black is costing you ~40 Elo — drill it").
+[ ] Report header: show opening name + ECO + book-exit move in the game
+    report (partially done via the mini-dictionary; upgrade to full data).
+
+APP BACKLOG — PLAY MODE
+-----------------------
+[x] Play vs engine (click + drag, hints, undo, resign, eval bar) — shipped
+[x] Finished Play games auto-save to the Games library — shipped
+[ ] Clocks: 1/3/5/10 min + unlimited presets, flag-fall = loss, low-time
+    handshake in eval calls (eng() should respect remaining time).
+[ ] Play game review button: one click from a finished Play game into
+    Review of that exact game (currently: find it in Games).
+[ ] Promotion picker UI instead of auto-queen (knight underpromotions!).
+[ ] Takeback without limit is fine for training, but add a "rated mode"
+    toggle that disables undo/hints for honest self-testing vs the bot net.
+
+APP BACKLOG — REVIEW & GRADES
+-----------------------------
+[x] Move grading Brilliant..Blunder, eval graph, key moments — shipped
+[x] BRILLIANT!! celebration (confetti/badge/fanfare) — shipped
+[ ] Annotated PGN export: ugrade Share -> Download PGN to embed [%eval],
+    glyphs ($1 !, $2 ?, $3 !!, $4 ??) and coach comments per move, so the
+    file opens graded in any GUI.
+[ ] "Why is this brilliant?" explainer card: when a Brilliant lands, show
+    the sacrifice detected (piece given, cheapest recapture), the eval
+    before/after, and the engine line — teach the pattern, not just praise.
+[ ] Missed-win detection polish: moves that throw away MATE (eval +9000 ->
+    <+500) get their own grade color/message instead of generic Mistake.
+[ ] Accuracy per phase (opening/middlegame/endgame split in the report).
+
+APP BACKLOG — TRAINING LOOP (your road to 1000)
+-----------------------------------------------
+[x] Puzzles from your own mistakes, hints, retry, streak counter — shipped
+[ ] Daily puzzle: one puzzle from your library every day, streak already
+    tracked — surface "today's puzzle" on the Games tab.
+[ ] Puzzle difficulty by engine loss (scale 800-2000 style rating per
+    puzzle from the eval swing), so progression is measurable.
+[ ] Daily plan should consume Play-mode results too (today only counts
+    analyzed games; a played+saved game should feed the plan the same day).
+[ ] Blunder ladder: last-N sessions blunder count graph on Training tab —
+    the single number to watch on the road to 1000.
+[ ] "You vs yesterday" accuracy delta in the report header.
+
+APP BACKLOG — PLUMBING / POLISH
+-------------------------------
+[ ] Server: use the RKNUE8-depth engine features via /eval options
+    (movetime mode instead of fixed depth for faster cached responses).
+[ ] Module split for coach.html is NOT happening (single file is the
+    deployment story: one exe, no server assets). Keep it that way.
+[ ] Mobile pass: touch targets, board sizing, sidebar collapse already
+    there — test on a real phone viewport once.
+[ ] Share card image export (canvas snapshot) for sharing brilliant finds.
+[ ] Reminder: src.zip in this repo root is a stale backup — delete someday.
+
+ENGINE BACKLOG (road to 2800, for when we return to the bot)
+-------------------------------------------------------------
+[x] lr=1e-4 (not the 1e-3 default) — the single biggest find; hard-coded
+    in RookToolchain trainmix.
+[x] Months Jan-Apr 2018 stacked: saturated (Feb +5.7, Mar 0.0, Apr 0.0).
+[x] test80 stacked: +18.4 @20ms H1. 24M rows worse than 8M. Done.
+[x] SPSA twice (bake_sf, RKNUE8): defaults confirmed near-optimal. Done.
+[ ] Eval-DB fine-tune (in flight, above).
+[ ] Deeper-filtered SF labelling run: elite games only (>=2000 both),
+    no bullet, no flag losses, nodes >= 20000, ~1.2M positions.
+    (positions.tsv at 8k unfiltered lost; filtered+deep is untested.)
+[ ] Bot-specific time management: the bot plays 3+1/5+1 blitz — tune
+    move-overhead / time allocation at those TCs, not just movetime 20/100.
+[ ] Bigger net (H512) — architecture change, needs an explicit decision.
+[ ] Tournament play: autojoin.py loop + bot online during windows
+    (code path plays gameStart unconditionally; it just never coincided).
+
+LESSONS (do not re-learn these)
+-------------------------------
+- lr 1e-4 x 2 epochs from a trained init. 1e-3 loses ~50 Elo. 5e-5 and
+  1e-5 (even with 4-10 epochs) measured worse. Settled.
+- More months of the same data = +0. Rounding errors dressed as gains.
+- Lichess [%eval] extraction works ONLY at the right lr; at lr 1e-3 the
+  same corpus scored -29. Distribution stats (draws/material) matching
+  oldposv8 was necessary but not sufficient — always SPRT.
+- Lichess database server: 5 parallel range connections max (429 above).
+  RookToolchain already encodes this.
+- A wrong-H or missing net silently falls back to classical eval.
+  Isolated engine folder per net, always.
+- Soft lesson: verify feature claims by reading the code, not by vibes
+  (the "check extensions" that weren't, the CDN defer race, etc.).
