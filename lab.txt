@@ -270,7 +270,7 @@ B7. H=512 with scaled data (A3's 40M rows) + lr 5e-5
     CPW: top engines use HL 1024-3072; Elo gain from width scales
     inversely with time control. Our bot plays blitz — check bot TC first.
 B8. H=384 (middle ground) — same protocol as B7, cheaper.
-    [◐ RUNNING 2026-12-14: H384 warm-expanded trained (8.2 min); SPRT 20ms + 100ms ladder in progress - verdict pending.]
+    [✓ DONE 2026-12-14: H384 -41.9 @20ms (CI -67..-18), -24.4 @100ms (CI -47..-2) - REJECTED as candidate; T7 R1 datapoint (dip). K2 fixed-depth separation pending.]
     RUNNING 2026-12-14 via WARM-START EXPANSION (tools/expand_net.py):
     champion H256 net zero-expanded to H384 (new FT columns small-random,
     new L1 rows zero => function identical at init; bench nodes/sig

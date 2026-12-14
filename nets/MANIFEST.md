@@ -56,6 +56,7 @@ the classical eval.
 | `camp_a4_deepelite.bin` | `3CB0CE031A1DC2AD` | 11.71 MB | Champion stack + deep_elite_sf@1.0 (1.2M pos, SF16@20k nodes, July2018 elite ≥2000 TC≥180). **+1.0 Elo vs RKNUE8 @20ms @1040** (full 1040-game run), CI [-14.2,+16.2]; segments +17.4@400 / +5.2@400. No decision. Not promoted. |
 | `camp_f34_gensfen.bin` | `20168138EF154CA8` | 11.71 MB | Champion stack with gensfen3m@1.0 replacing chessmont_sf (3M nodchip-gensfen self-play pos, depth8 leaf evals, decisive games only; gen 942 rec/s). **+1.7 Elo vs RKNUE8 @20ms @400**, CI [-23.1,+26.6]. No detectable gain. |
 | `camp_f37_gensfen_ft.bin` | `5C4B757C2E8E281D` | 11.71 MB | Fine-tune RKNUE8 on gensfen3m ONLY (lr5e-5 x1ep). **-49.0 Elo vs RKNUE8 @20ms @400**, CI [-74.9,-23.5]. Rejected: late single-source fine-tunes drag eval distribution (cf. evaldb ft -48, C23 cont -23.5). |
+| `camp_b8_h384.bin` | `2D7FF05B86867F95` | 17.21 MB | H384 warm-expanded from champion (bench-exact at init), finetuned lr1e-4 x2ep on A3 pool (t80_full). **-41.9 @20ms / -24.4 @100ms vs RKNUE8**, both CI excl 0. Rejected as candidate; T7 R1 valley datapoint. K2 fixed-depth test pending. |
 | `mix_stack_puz_lr4.bin` | `9FB5758E8C69483B` | 11.71 MB | Stacked recipe + puzzles_sf.tsv@0.3 (295k lichess puzzles labelled SF16@20k nodes), lr 1e-4. **0.0 Elo vs RKNUE8 @20ms @400**, CI [-23.0,+23.0]. Puzzles add nothing. |
 | `mix_3src_t80x3_lr4.bin` | `AC74AD3DBF1DEC64` | 11.71 MB | Stacked recipe with test80 24.0M rows (vs 8.0M), lr 1e-4. **-19.1 Elo vs stacked candidate @20ms @400**, CI [-43.8,+5.4]. More test80 rows hurt. |
 
@@ -113,6 +114,8 @@ the classical eval.
 | `camp_a4_deepelite` vs `RKNUE8` | 20 ms | 1040 | **+1.0 Elo**, CI [-14.2,+16.2]; no decision (max games). Segments +17.4@400 / +5.2@400. |
 | `camp_f34_gensfen` vs `RKNUE8` | 20 ms | 400 | **+1.7 Elo**, CI [-23.1,+26.6]; no decision. |
 | `camp_f37_gensfen_ft` vs `RKNUE8` | 20 ms | 400 | **-49.0 Elo**, CI [-74.9,-23.5]; rejected. |
+| `camp_b8_h384` vs `RKNUE8` | 20 ms | 400 | **-41.9 Elo**, CI [-66.7,-17.5]; rejected. |
+| `camp_b8_h384` vs `RKNUE8` | 100 ms | 400 | **-24.4 Elo**, CI [-47.3,-1.6]; rejected (ladder narrows with TC). |
 | `mix_stack_puz_lr4` vs `RKNUE8` | 20 ms | 400 | **0.0 Elo**, CI [-23.0,+23.0]; no decision. |
 | `mix_3src_t80x3_lr4` vs `mix_3src_t80_lr4` | 20 ms | 400 | **-19.1 Elo**, CI [-43.8,+5.4]; no decision. |
 | `mix_3src_lic2_lr4` vs `RKNUE7` | 20 ms | 400 | **+0.9 Elo**, CI [-23.4,+25.2]; lichess2.tsv extra source adds nothing. |
