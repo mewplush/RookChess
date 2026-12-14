@@ -117,6 +117,8 @@ the classical eval.
 | `camp_f37_gensfen_ft` vs `RKNUE8` | 20 ms | 400 | **-49.0 Elo**, CI [-74.9,-23.5]; rejected. |
 | `camp_b8_h384` vs `RKNUE8` | 20 ms | 400 | **-41.9 Elo**, CI [-66.7,-17.5]; rejected. |
 | `camp_b8_h384` vs `RKNUE8` | 100 ms | 400 | **-24.4 Elo**, CI [-47.3,-1.6]; rejected (ladder narrows with TC). |
+| `camp_b8_h384` vs `RKNUE8` | depth 8 fixed | 400 | **+19.1 Elo**, CI [-4.3,+42.7] (penta [-2.2,+40.6]); inconclusive-positive. |
+| `camp_b8_h384` vs `RKNUE8` | depth 10 fixed | 400 | **+10.4 Elo**, CI [-12.4,+33.3] (penta [-10.8,+31.8]); inconclusive-positive. |
 | `camp_b7_h512` vs `RKNUE8` | 20 ms | 400 | **-46.6 Elo**, CI [-72.6,-21.1]; rejected. |
 | `mix_stack_puz_lr4` vs `RKNUE8` | 20 ms | 400 | **0.0 Elo**, CI [-23.0,+23.0]; no decision. |
 | `mix_3src_t80x3_lr4` vs `mix_3src_t80_lr4` | 20 ms | 400 | **-19.1 Elo**, CI [-43.8,+5.4]; no decision. |
