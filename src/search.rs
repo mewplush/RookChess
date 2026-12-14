@@ -82,6 +82,7 @@ pub mod params {
     static ASPIRATION_GROW: AtomicI32 = AtomicI32::new(2);
     static ASPIRATION_GROW_ADD: AtomicI32 = AtomicI32::new(4);
     static FALLING_MARGIN: AtomicI32 = AtomicI32::new(30);
+    static HYBRID_MAT: AtomicI32 = AtomicI32::new(5000);
 
     static LMR_BASE: AtomicU64 = AtomicU64::new((0.75f64).to_bits());
     static LMR_DIV: AtomicU64 = AtomicU64::new((2.25f64).to_bits());
@@ -154,6 +155,8 @@ pub mod params {
     pub fn aspiration_grow_add() -> i32 { ASPIRATION_GROW_ADD.load(Ordering::Relaxed) }
     #[inline]
     pub fn falling_margin() -> i32 { FALLING_MARGIN.load(Ordering::Relaxed) }
+    #[inline]
+    pub fn hybrid_mat() -> i32 { HYBRID_MAT.load(Ordering::Relaxed) }
 
     #[inline]
     pub fn lmr_base() -> f64 { f64::from_bits(LMR_BASE.load(Ordering::Relaxed)) }
@@ -300,6 +303,10 @@ pub mod params {
                 let v = value.round() as i64;
                 FALLING_MARGIN.store(v.clamp(0, 200) as i32, Ordering::Relaxed);
             }
+            "hybrid_mat" => {
+                let v = value.round() as i64;
+                HYBRID_MAT.store(v.clamp(0, 5000) as i32, Ordering::Relaxed);
+            }
             "lmr_base" => {
                 LMR_BASE.store(value.clamp(0.0f64, 3.0f64).to_bits(), Ordering::Relaxed);
             }
@@ -350,6 +357,7 @@ pub mod params {
             "aspiration_grow" => Some(ASPIRATION_GROW.load(Ordering::Relaxed) as f64),
             "aspiration_grow_add" => Some(ASPIRATION_GROW_ADD.load(Ordering::Relaxed) as f64),
             "falling_margin" => Some(FALLING_MARGIN.load(Ordering::Relaxed) as f64),
+            "hybrid_mat" => Some(HYBRID_MAT.load(Ordering::Relaxed) as f64),
             _ => None,
         }
     }
@@ -362,6 +370,7 @@ pub mod params {
             "see_capture_depth", "see_capture_margin", "singular_min_depth", "singular_depth_margin", "singular_margin", "singular_multi_margin",
             "lmr_base", "lmr_div", "lmr_pv", "lmr_improving", "lmr_check", "lmr_hist_div",
             "qs_futility", "aspiration_delta", "aspiration_max", "aspiration_grow", "aspiration_grow_add", "falling_margin",
+            "hybrid_mat",
         ]
     }
 }
@@ -717,12 +726,23 @@ impl Searcher {
         s
     }
 
+    fn hybrid_use_hce(b: &Board) -> bool {
+        let t = params::hybrid_mat();
+        if t >= 5000 { return false; }
+        let mut diff = 0i32;
+        for sq in *b.combined() {
+            let v = VALUES[b.piece_on(sq).unwrap().to_index() as usize];
+            if b.color_on(sq).unwrap() == Color::White { diff += v; } else { diff -= v; }
+        }
+        diff.abs() > t
+    }
+
     fn core(&mut self, b: &Board, ply: usize) -> i32 {
         let h = b.get_hash();
         let i = (h as usize) & ((1 << 20) - 1);
         let (k, v) = self.ecache[i];
         if k == h { return v; }
-        let c = if self.use_nnue {
+        let c = if self.use_nnue && !Self::hybrid_use_hce(b) {
             nnue::loaded().unwrap().cp_white(&self.acc[ply], b.side_to_move(), nnue::out_bucket(b))
         } else {
             hce(b)
