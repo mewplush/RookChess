@@ -173,6 +173,11 @@ T9 ONE-PARAMETER FAMILY (cleaner test, user proposal 2026-12-14):
    points to 3000 (CI ~+-8). Lambda-sweep variant deprioritized: our
    lambda points moved MAE by <3cp (screen) — range too narrow for
    the cost (5 pts x ~1h at 3k games).
+   T9a GATE RESULT 2026-12-14: interp MAE path (Mar ruler)
+   48.9 -> 48.6 -> 46.4 -> 46.0 -> 46.0 (w=0/.25/.5/.75/1), range
+   2.9cp < 5cp => UNDERPOWERED, SPRTs skipped per gate. MAE drops by
+   w=0.5 then plateaus at the ft_evaldb endpoint. T9b/T8b (SF-ward
+   endpoint via deep_elite dose trajectory) is the live MAE-mover.
 
 RULE UNTIL SOLVED: no candidate is selected or promoted by
 SF-closeness/agreement/MAE. SF-labelled data only from played-game
