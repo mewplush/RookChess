@@ -277,7 +277,7 @@ A6. EVALDB MICRO-DOSE (last chance for eval DB)
 B. ARCHITECTURE (needs explicit go-ahead; H changes break net/exe pairing)
 ---------------------------------------------------------------------------
 B7. H=512 with scaled data (A3's 40M rows) + lr 5e-5
-    [◐ pre-lab H512 attempt failed (data-starved + speed tax); proper scaled retest NOT executed yet.]
+    [✓ DONE 2026-12-14: proper retest via warm-expansion (bench-exact init) -46.6 @20ms REJECTED; held-out MAE 49.8 ~ champion 49.0 (T7 R2: width bought no SF fidelity in 2ep at lr1e-4). Pre-lab attempt also failed.]
     Why it failed before: data-starved + speed tax at 20ms. Retest properly:
     train on 40M-row pool, then judge on a TC LADDER (20/100/500ms SPRTs)
     + report NPS. Adopt only if it wins at >=100ms without losing >10 @20ms.
