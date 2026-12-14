@@ -221,6 +221,16 @@ F33. PILOT (30 min, do this first)
     eval sign, convert_evals.py style). Deliverable decides F34/F35.
     The sf-nnue-aio optimized gensfen binary is an acceptable substitute
     for the pilot (same packed format family; verify in the pilot).
+    PILOT RUN 2026-12-13 (nodchip 2020 exe, Threads 4, Hash 1024,
+    SyzygyPath D:\nnue\syzygy, depth 8, loop 20000): 58.3s = 343
+    records/s -> 3M positions ≈ 2.4 h. Record = 40 bytes exactly:
+    [PackedSfen 32B][score i16 LE stm][move u16 LE][gamePly u16 LE]
+    [game_result i8 stm][pad] — tail fields verified empirically
+    (ply counts down within a game flush, result alternates ±1,
+    move field changes per ply). Packed-board bit layout NOT yet
+    decoded (sfen_pack impl not in position.cpp/evaluate_nnue_learner
+    .cpp at the tag; hunt continues in learner/multi_think headers).
+    Parser is F34's prerequisite.
 
 F34. PRODUCTION GEN RUN, HCE LABELS AS-IS
     gensfen depth 8 loop 3000000 (Threads 4, Hash 1024, SyzygyPath set
@@ -340,6 +350,10 @@ FINDINGS LOG (append dated one-liners as research lands)
 2026-12-13: SF LayerStacks = full subnetworks per piece-count bucket,
   initialized identically per stack. -> I5. Threats: i8 FT weights,
   memory bandwidth is the binding cost. -> I6.
+2026-12-14: H7 SF-agreement diagnostic: ft_evaldb closest to SF16 by
+  cp MAE (41.9) yet -48 Elo playing; RKNUE7 agrees LESS than bake_sf
+  (61.2% vs 62.6%) yet is +37 stronger. Closeness-to-SF metrics do not
+  predict playing strength at our scale/depth. -> prefer game-dist SPRT.
 2026-12-13: SF hybrid eval (NNUE only on balanced material, HCE
   elsewhere) gained ~20 Elo + 10% speed in 2020. -> H4 (no retrain).
 2026-12-13: HalfKAv2 feeds feature-transformer outputs directly to
