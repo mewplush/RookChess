@@ -904,6 +904,12 @@ K9. HALFMOVE-CLOCK / REPETITION AWARENESS CHECK (eval-side, no retrain)
     SPRT400. If < 1%, close the item as not binding.
 
 K10. RETRAIN CONTROL (same recipe, same seed, vs champion)
+    [✓ DONE 2026-12-14: retrain is BIT-IDENTICAL to champion (sha256
+    6D796C16..., all-tensor distance 0) — trainer fully deterministic.
+    Identical-net controls: +1.7 @400 (campaign), -2.3 @1040 fresh
+    seed11. Verdict: recipe converged to a deterministic point; seed
+    variance (C22 -13) is real seed effect, NOT run noise. Plateau is
+    a recipe/basin property, not measurement chaos.]
     Why: ~20 variants landed within noise of champion and weight-space
     distances are tiny (tools/net_distance.py, 2026-12-14: champion vs
     init base256_true FT relL2 = 0.014, cos 0.9999; champion vs seed42
