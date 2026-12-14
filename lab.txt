@@ -227,10 +227,17 @@ F33. PILOT (30 min, do this first)
     [PackedSfen 32B][score i16 LE stm][move u16 LE][gamePly u16 LE]
     [game_result i8 stm][pad] — tail fields verified empirically
     (ply counts down within a game flush, result alternates ±1,
-    move field changes per ply). Packed-board bit layout NOT yet
-    decoded (sfen_pack impl not in position.cpp/evaluate_nnue_learner
-    .cpp at the tag; hunt continues in learner/multi_think headers).
-    Parser is F34's prerequisite.
+    move field changes per ply).
+    PARSER DONE 2026-12-14 (tools/packed2tsv.py, from tag sources
+    src/learn/learn.h + src/extra/sfen_packer.cpp: LSB-first bitstream,
+    stm/wk/bk then Huffman pieces, castling, ep, rule50, fullmove;
+    SF move = to | from<<6 | promo<<12 | type<<14). Validated on all
+    20000 pilot records: 20000/20000 legal, 19707/19707 move chains
+    exact, material-sign vs score 195/199 sampled. Caveats: this build
+    writes NO draws (is_draw breaks without flushing; eval_limit=3000
+    ends games decisively), scores are depth-8 search leaf evals
+    (pilot range ±5061, none extreme). Converter tested: 20000 written,
+    0 skipped. F34 unblocked pending CPU (A4 labelling running).
 
 F34. PRODUCTION GEN RUN, HCE LABELS AS-IS
     gensfen depth 8 loop 3000000 (Threads 4, Hash 1024, SyzygyPath set

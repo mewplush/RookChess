@@ -2,7 +2,7 @@
 """Campaign driver: run lab.txt experiments sequentially, log to discoveries.txt.
 
 Each experiment: train (champion recipe + its overrides) -> stage -> SPRT400
-vs the current champion (engines/mix_3src_t80_lr4) -> if Elo > +10, extend
+vs the current champion (engines/mix_3src_t80_lr4) -> if Elo > +5, extend
 the same SPRT to 1040 games via --resume. Results are appended to
 discoveries.txt as they happen; already-recorded experiments are skipped.
 
@@ -67,6 +67,8 @@ BATCHES = {
         exp("A5", "camp_a5_selfplay_ft", {"--epochs": "1", "--lr": "2e-5"},
             sources=[f"{DATA / 'selfplay_sf.tsv'}@1.0"],
             init=str(ROOT / "nets" / "mix_3src_t80_lr4.bin")),
+        exp("F34", "camp_f34_gensfen",
+            sources=[STACK[0], STACK[1], f"{DATA / 'gensfen3m.tsv'}@1.0", STACK[3]]),
     ],
 }
 
@@ -189,8 +191,12 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--batch", type=int, default=1)
     ap.add_argument("--list", action="store_true")
+    ap.add_argument("--only", default=None, help="run a single experiment by id (e.g. A4, F34)")
     args = ap.parse_args()
-    exps = BATCHES.get(args.batch, [])
+    if args.only:
+        exps = [e for batch in BATCHES.values() for e in batch if e["id"] == args.only]
+    else:
+        exps = BATCHES.get(args.batch, [])
     if args.list or not exps:
         for e in exps:
             print(e["id"], e["name"], e["overrides"] or "(champion recipe)")
