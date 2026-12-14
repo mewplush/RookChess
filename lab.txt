@@ -141,6 +141,14 @@ T8 TRAJECTORY CERTIFICATION (tests dip existence without beta):
    Dip certified if a checkpoint has MAE<alpha (significant) AND
    Elo<alpha (CI excl 0). Second unseen set for criterion (iv):
    Feb screen ref (SF12) as cross-check ruler.
+   T8a RESULT 2026-12-14 (Mar ruler, 12k pos): champion MAE48.7/Elo0;
+   ft_evaldb MAE45.6 (significantly closer) with Elo-48.6 => dip point
+   gamma certified on criteria (i)+(iii) w.r.t. alpha (second-ruler
+   Jan/H7 evidence directional but n=500; weaker-than-beta pending
+   beta). Controls: F37 MAE86.7 Elo-49 (farther+weaker, label-source
+   control), C14 MAE48.8 Elo-26 (same MAE, weaker), A4 MAE47.3
+   Elo+1.0@1040 (slightly closer, neutral). Dip exists near alpha;
+   beta reachability (MAE<<45 with Elo>alpha) remains the open half.
 T9 ONE-PARAMETER FAMILY (cleaner test, user proposal 2026-12-14):
    Vary ONLY distance-to-SF along one path; everything else frozen.
    Axes: x = held-out MAE (alpha right/high, beta left/low), y = Elo.
