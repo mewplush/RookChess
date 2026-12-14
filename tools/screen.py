@@ -2,22 +2,30 @@
 
 Rationale: SPRT game outcomes are extremely lossy (our 400-game CI is
 +/-23 Elo). A fixed-position screen extracts far more signal per CPU-hour:
-for N held-out positions (Feb 2018 games, never in the champion stack),
-compare each net at FIXED NODES against SF16 at the same nodes:
+for N held-out positions (Feb 2018 games, never in the champion stack,
+sampled with stride across the file), compare each net at FIXED DEPTH
+against SF16 at higher fixed depth:
   - best-move agreement %
   - eval MAE / median |diff| vs SF16 (non-mate, |cp|<=1500 only)
-Fixed nodes (Threads=1) removes movetime/timing noise, so the test is
+Depth-limited (Threads=1) removes movetime/timing noise, so the test is
 deterministic and reproducible. WARNING (H7 lesson): closeness-to-SF did
 NOT predict playing strength across very different nets (evaldb fine-tune
 was closest by MAE yet -48 Elo). Use this only to RANK same-family
 candidates for long SPRTs; promotion still requires game SPRT evidence
-(H1 acceptance or CI excluding 0).
+(H1 acceptance or CI excluding 0). Negative controls with known SPRT
+verdicts (camp_a6_evaldb01 -48, camp_c14_epochs3 -26) are included to
+calibrate the proxy against ground truth.
+
+NOTE: rookchess UCI ignores `go nodes` (parse_go in src/main.rs has no
+nodes token -> unbounded search). Screen therefore uses `go depth`.
+An earlier nodes-based run (champion 59.5% agreement) used that broken
+protocol and was discarded.
 
 Usage:
-  python tools/screen.py [--positions 3000] [--nodes 20000] [--workers 4]
-      [--ref-cache D:/nnue-data/screen_ref.tsv] [--only NAME,NAME]
-Engines screened: champion + staged camp_* folders under engines/.
-Reference (SF16 @same nodes) is cached to the ref-cache file.
+  python tools/screen.py [--positions 1200] [--depth 10] [--ref-depth 12]
+      [--workers 4] [--ref-cache D:/nnue-data/screen_ref_feb_d12.tsv]
+      [--only NAME,NAME]
+Reference (SF16 @ref-depth) is cached to the ref-cache file.
 """
 import argparse
 import chess
@@ -29,22 +37,39 @@ from statistics import median
 ROOT = Path(__file__).resolve().parent.parent
 SF16 = r"D:\training_data_nnue\stockfish-windows-x86-64.exe"
 FEB = Path(r"D:\nnue-data\lich2018_02_eval.tsv")
+STRIDE = 1800  # sample every STRIDE-th line of the Feb file
+
+# Champion + candidates/controls with known SPRT verdicts (see discoveries).
+KEEP = [
+    "camp_a4_deepelite",      # ~+1.0 @1040 (inconclusive)
+    "camp_f34_gensfen",       # +1.7 @400 (inconclusive)
+    "camp_g1a_phase2",        # +6.9 @400 (sub-threshold)
+    "camp_a3_t80full",        # +0.9 @400
+    "camp_c15_lr15",          # +6.0 @1040 (inconclusive)
+    "camp_c12_lambda095",     # +8.7 @400
+    "camp_c13_lambda08",      # +8.7 @400
+    "camp_combo_l95lr15",     # -4.3 @400
+    "camp_c19_wd3",           # +2.0 @1040
+    "camp_g2b_lamsched",      # -0.9 @400
+    "camp_a6_evaldb01",       # control: ~-19..+3.9 readings, ft_evaldb family -48
+    "camp_c14_epochs3",       # control: -26.1 @400
+]
 
 ENG = None
-NODES = 20000
+DEPTH = 10
 
 
 def init_engine(args):
-    global ENG, NODES
-    exe, cwd, nodes = args
-    NODES = nodes
+    global ENG, DEPTH
+    exe, cwd, depth = args
+    DEPTH = depth
     ENG = chess.engine.SimpleEngine.popen_uci(exe, timeout=None, cwd=cwd or None)
     ENG.configure({"Threads": 1, "Hash": 32})
 
 
 def analyse(fen):
     board = chess.Board(fen)
-    info = ENG.analyse(board, chess.engine.Limit(nodes=NODES))
+    info = ENG.analyse(board, chess.engine.Limit(depth=DEPTH))
     sc = info["score"].white()
     pv = info.get("pv") or []
     best = pv[0].uci() if pv else None
@@ -56,25 +81,23 @@ def analyse(fen):
 def load_fens(n):
     fens = []
     with open(FEB, encoding="utf-8") as f:
-        for line in f:
-            fens.append(line.split("\t")[0])
-            if len(fens) >= n:
-                break
+        for i, line in enumerate(f):
+            if i % STRIDE == 0:
+                fens.append(line.split("\t")[0])
+                if len(fens) >= n:
+                    break
     return fens
 
 
-def get_reference(fens, cache, nodes, workers):
+def get_reference(fens, cache, ref_depth, workers):
     cache = Path(cache)
     if cache.exists():
         rows = [l.rstrip("\n").split("\t") for l in open(cache, encoding="utf-8") if l.strip()]
         if len(rows) == len(fens) and all(r[0] == f for r, f in zip(rows, fens)):
             print(f"reference cache hit: {cache} ({len(rows)})", flush=True)
-            ref = []
-            for _, best, cp in rows:
-                ref.append((best, None if cp == "mate" else int(cp)))
-            return ref
+            return [(best, None if cp == "mate" else int(cp)) for _, best, cp in rows]
         print("reference cache stale, recomputing", flush=True)
-    with Pool(workers, initializer=init_engine, initargs=((SF16, None, nodes),)) as pool:
+    with Pool(workers, initializer=init_engine, initargs=((SF16, None, ref_depth),)) as pool:
         ref = pool.map(analyse, fens)
     with open(cache, "w", encoding="utf-8") as out:
         for fen, (best, cp) in zip(fens, ref):
@@ -83,26 +106,32 @@ def get_reference(fens, cache, nodes, workers):
     return ref
 
 
-def default_engines():
+def default_engines(only=None):
     nets = [("champion_RKNUE8", ROOT / "engines" / "mix_3src_t80_lr4")]
-    for d in sorted((ROOT / "engines").iterdir()):
-        if d.is_dir() and d.name.startswith("camp_") and (d / "rookchess.exe").exists() and (d / "nnue.bin").exists():
-            nets.append((d.name, d))
+    for name in KEEP:
+        d = ROOT / "engines" / name
+        if (d / "rookchess.exe").exists() and (d / "nnue.bin").exists():
+            nets.append((name, d))
+    if only:
+        keep = set(only.split(","))
+        nets = [(n, d) for n, d in nets if n in keep or d.name in keep]
     return nets
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--positions", type=int, default=3000)
-    ap.add_argument("--nodes", type=int, default=20000)
+    ap.add_argument("--positions", type=int, default=1200)
+    ap.add_argument("--depth", type=int, default=10, help="candidate search depth")
+    ap.add_argument("--ref-depth", type=int, default=12, help="SF16 reference depth")
     ap.add_argument("--workers", type=int, default=4)
-    ap.add_argument("--ref-cache", default=r"D:\nnue-data\screen_ref_feb.tsv")
+    ap.add_argument("--ref-cache", default=r"D:\nnue-data\screen_ref_feb_d12.tsv")
     ap.add_argument("--only", default=None, help="comma-separated engine names to screen")
     args = ap.parse_args()
 
     fens = load_fens(args.positions)
-    print(f"positions: {len(fens)} (Feb 2018 held-out), nodes={args.nodes}", flush=True)
-    ref = get_reference(fens, args.ref_cache, args.nodes, args.workers)
+    print(f"positions: {len(fens)} (Feb 2018 held-out, stride {STRIDE}), "
+          f"candidate depth={args.depth}, ref depth={args.ref_depth}", flush=True)
+    ref = get_reference(fens, args.ref_cache, args.ref_depth, args.workers)
     usable = [(f, r) for f, r in zip(fens, ref) if r[0] is not None]
     ref_fens = [f for f, _ in usable]
     ref_best = [r[0] for _, r in usable]
@@ -110,15 +139,12 @@ def main():
     mae_idx = [i for i, cp in enumerate(ref_cp) if cp is not None and abs(cp) <= 1500]
     print(f"usable: {len(ref_fens)}  MAE-eligible: {len(mae_idx)}", flush=True)
 
-    engines = default_engines()
-    if args.only:
-        keep = set(args.only.split(","))
-        engines = [(n, d) for n, d in engines if n in keep or d.name in keep]
+    engines = default_engines(args.only)
     print(f"{'engine':28s} {'agree%':>7s} {'MAE':>7s} {'median':>7s} {'n':>5s}", flush=True)
     results = []
     for name, folder in engines:
         exe = str(folder / "rookchess.exe")
-        with Pool(args.workers, initializer=init_engine, initargs=((exe, str(folder), args.nodes),)) as pool:
+        with Pool(args.workers, initializer=init_engine, initargs=((exe, str(folder), args.depth),)) as pool:
             out = pool.map(analyse, ref_fens)
         agree = n = 0
         diffs = []
