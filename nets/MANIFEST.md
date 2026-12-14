@@ -1,0 +1,146 @@
+# Net manifest
+
+All nets are RKNUE4, `H=256` unless noted. Always run a net in a folder with a
+matching-`H` `rookchess.exe`, because a wrong-`H` binary silently falls back to
+the classical eval.
+
+| File | SHA256 (16) | Size | Role / result |
+|---|---|---|---|
+| `base256_true.bin` | `01493C6D1C24C3C6` | 11.71 MB | Reference base (pre-finetune). Target to beat. |
+| `warm_oldpos.bin` | `A66EC97A5D411610` | 11.71 MB | 1 epoch xent on `oldposv8`. Beat base256 by **+87 Elo @20ms** and **+98 Elo @100ms** (accepted). |
+| `bake_sf.bin` | `1C095DCB069C2660` | 11.71 MB | 2 epochs, SF loss, lambda 0.9, lr 1e-4, seed 7, init base256, `oldposv8` + `lichess.tsv` (134k rows). Beat `bake_xent` +24 Elo and `warm_oldpos` **+32 Elo**. **Current champion.** |
+| `bake_xent.bin` | `25D8AD9CDF374495` | 11.71 MB | 2 epochs, cross-entropy, lambda 0.9, same recipe as `bake_sf`. Control arm. |
+| `bake_sf_l05.bin` | `3128E98F312392E8` | 11.71 MB | SF loss, lambda 0.5. **Lost to `bake_sf` by ~57 Elo** (H0 accepted). Do not reuse. |
+| `bake_sf_e4.bin` | `D30ACB24D17C950F` | 11.71 MB | SF loss, 4 epochs. **Lost to 2-epoch `bake_sf` by ~15.6 Elo** (overfits). |
+| `mix_sf.bin` | `770796A5BE98FCDF` | 11.71 MB | **Misnamed**: continuation of `bake_sf`, 2 more epochs on `oldposv8` + 8.5 MB `lichess` (i.e. 4 epochs, not mixed data). −13 Elo at N=160, CI [−48,+22]; consistent with `bake_sf_e4` overfitting. |
+| `nnue_v2.bin` | `B6E326012C191F48` | 11.71 MB | Earlier net B. |
+| `256rev.bin` | `F62EB9F647B6EA19` | 11.71 MB | Reverse/experiment net. |
+| `base256_rev.bin` | `0768E7B4607A5B27` | 11.71 MB | Reverse/experiment net. |
+| `base128_rev.bin` | `0BA94CE21EBE5155` | 6.20 MB | `H=128` experiment. |
+| `lic256_nnue.bin` | `F52AFC70D264351D` | 11.71 MB | Lichess-only experiment. |
+| `mix256_k05.bin` | `C32A5CDECE4CEAA8` | 11.71 MB | Rejected mix experiment. |
+| `mix256_lr03.bin` | `B24D80CAC348873D` | 11.71 MB | Rejected mix experiment. |
+| `mix_t80.bin` | `812B610DF1513031` | 11.71 MB | 2 epochs, SF loss, lambda 0.9, `oldposv8` + 8.0M Stockfish `test80` binpack rows @1.0. **+6.1 Elo vs `bake_sf` @20ms**, CI [-17.9,+30.2], LOS 69%, no decision. Not promoted. |
+| `mix_t80x3.bin` | `4D1902770F65EAB0` | 11.71 MB | Same recipe with 24.0M `test80` rows (3x). **+4.3 Elo vs `bake_sf` @20ms**, CI [-20.4,+29.1], LOS 63.5%. More test80 data does not help. Not promoted. |
+| `mix_lic2018.bin` | `4BD46686AD059FD8` | 11.71 MB | `oldposv8` + 3.50M lichess 2018-01 `[%eval]`-extracted rows @1.0, SF loss lambda 0.9, 2 epochs. **-29.2 Elo vs `bake_sf` @20ms**, CI [-48.4,-10.2], H0 accepted @680 games. Not promoted. |
+| `lich2018only.bin` | `4A36FEF2E41A3C99` | 11.71 MB | lichess 2018-01 `[%eval]` corpus alone (same recipe). **-28.7 Elo vs `bake_sf` @20ms**, CI [-53.4,-4.3] @400 games. Corpus itself is weaker than `oldposv8`; not promoted. |
+| `mix_lic2018f.bin` | `F22AEBB2C8F2EB82` | 11.71 MB | `oldposv8` + 2.50M lichess 2018-01 `[%eval]` rows filtered (no bullet, no time-forfeit, every=4). **-40.5 Elo vs `bake_sf` @20ms**, CI [-64.3,-17.0], H0 accepted @440 games. Not promoted. |
+| `mix_lic2018e2k.bin` | `1CACA1E4ECDBE588` | 11.71 MB | `oldposv8` + 961k lichess 2018-01 `[%eval]` rows, both Elo>=2000, no bullet/flag, every=2. **-38.9 Elo vs `bake_sf` @20ms**, CI [-62.1,-16.0], H0 accepted @440 games. Not promoted. |
+| `mix_lic2018_lr4.bin` | `C45E5AC4A7FA1FB3` | 11.71 MB | `oldposv8` + 3.50M lichess 2018-01 `[%eval]` @1.0, SF loss, lambda 0.9, **lr 1e-4** (true bake_sf recipe), seed 7. **+21.1 Elo vs `bake_sf` @20ms @1040 games**, CI [+6.7,+35.6], H1 accepted. **Champion candidate.** |
+| `mix_chessmont_lr4.bin` | `77A1AA17BB9B02C8` | 11.71 MB | `oldposv8` + 1.19M chessmont SF-labeled @1.0, lr 1e-4 recipe. **+24.4 Elo vs `bake_sf` @20ms @400**, CI [+0.6,+48.3], LOS 97.7%. |
+| `mix_lic2018_chess_lr4.bin` | `375806326D4159E6` | 11.71 MB | `oldposv8` + lich2018 `[%eval]` 3.50M + chessmont_sf 1.19M, lr 1e-4 recipe. **+37.4 Elo vs `bake_sf` @20ms @560 games**, CI [+17.2,+57.8], H1 accepted. **Champion candidate.** |
+| `mix_4src_lr4.bin` | `8EBB5AB0B1004EDB` | 11.71 MB | `oldposv8` + lich2018-01 + lich2018-02 `[%eval]` (3.5M ea) + chessmont_sf, lr 1e-4. **+5.7 Elo vs 3-source @20ms @1040**, CI [-9.3,+20.7], no decision. Feb increment inconclusive. |
+| `mix_3src_lr2.bin` | `E3CA978AD6897CC2` | 11.71 MB | 3-source recipe at lr 2e-4. **-3.5 Elo vs lr1e-4 candidate @20ms @400**, CI [-27.2,+20.3]. No gain from higher lr. |
+| `mix_3src_lr05.bin` | `47ED6B987677BCFF` | 11.71 MB | 3-source recipe at lr 5e-5. **-14.8 Elo vs lr1e-4 candidate @20ms @400**, CI [-38.3,+8.6]. lr 1e-4 is the optimum neighborhood. |
+| `mix_5src_lr4.bin` | `150A646B1A5AFB9A` | 11.71 MB | `oldposv8` + lich2018-01/02/03 `[%eval]` (3.5M ea) + chessmont_sf, lr 1e-4. **0.0 Elo vs 3-source @20ms @1040**, CI [-14.9,+14.9]. Extra months add nothing; keep 3-source. |
+| `mix_6src_lr4.bin` | `484D051963D55392` | 11.71 MB | 5-source + lich2018-04 `[%eval]` 3.53M, lr 1e-4. **+3.5 Elo vs RKNUE7 @20ms @400**, CI [-22.3,+29.2]. Month scaling saturated. |
+| `mix_3src_lic2_lr4.bin` | `01980DA9325152D8` | 11.71 MB | RKNUE7 recipe + repo `lichess2.tsv` (227k chessmont SF labels), lr 1e-4. **+0.9 Elo vs RKNUE7 @20ms @400**. No gain. |
+| `mix_t80_lr4.bin` | `9C86A00BFC8D15BB` | 11.71 MB | `oldposv8` + test80 binpack 8.0M rows @1.0, lr 1e-4. **+23.5 Elo vs `bake_sf` @20ms @800**, CI [+6.4,+40.7], LOS 99.6%. (At lr 1e-3 it was +6.1.) |
+| `mix_3src_t80_lr4.bin` | `6D796C168909956E` | 11.71 MB | RKNUE7 recipe + test80 8.0M @1.0, lr 1e-4. **+19.8 Elo vs RKNUE7 @20ms**, CI [+6.4,+33.2], H1 accepted @1320 games. @100ms: +8.0 @1040, CI [-5.6,+21.6]. **Champion candidate (RKNUE8).** |
+| `mix_3src_t80_apr_lr4.bin` | `841323EC74D80348` | 11.71 MB | Stacked candidate + lich2018-04, lr 1e-4. **0.0 Elo vs stacked @20ms @400**, CI [-23.9,+23.9]. April adds nothing on stack. |
+| `mix_3src_t80_may_lr4.bin` | `20CD7B166DB67C5B` | 11.71 MB | Stacked candidate + lich2018-05, lr 1e-4. **-16.5 Elo vs stacked @20ms @400**, CI [-41.5,+8.3]. Months saturated. |
+| `mix_3src_t80_lr1e5e10.bin` | `1ABEAFAF1E5410D3` | 11.71 MB | Stacked recipe at lr 1e-5 x 10 epochs. **-6.1 Elo vs stacked candidate @20ms @400**, CI [-29.9,+17.7]. No gain. |
+| `mix_3src_t80_lr05e4.bin` | `11E931BE095289EC` | 11.71 MB | Stacked recipe at lr 5e-5 x 4 epochs. **-8.7 Elo vs stacked candidate @20ms @400**, CI [-32.0,+14.5]. lr sweep complete: 1e-4 x2 is optimum. |
+| `mix_3src_t80_jun_lr4.bin` | `16A4C8A2CA6FC921` | 11.71 MB | Stacked candidate + lich2018-06, lr 1e-4. **-6.9 Elo vs stacked @20ms @400**, CI [-31.2,+17.3]. Months saturated. |
+| `ft_evaldb_lr05.bin` | `BD282CCF08049037` | 11.71 MB | Fine-tune FROM RKNUE8 net on lichess eval-DB prefix (3.04M depth>=20 quiet positions), lambda 1.0, lr 5e-5, 1 epoch. **-48.6 Elo vs RKNUE8 @20ms**, H0 accepted @360 games. Eval-DB distribution hurts play. |
+| `mix_stack_evaldb_lr4.bin` | `82F8DA3F14E9BA27` | 11.71 MB | Stacked recipe + evaldb.tsv@0.5 from base256, lr 1e-4. **-18.3 Elo vs RKNUE8 @20ms @400**, CI [-41.8,+5.1]. Eval DB harmful as source too. |
+| `camp_*` (batch 1, 10 nets) | see discoveries.txt | 11.71 MB | Hyperparameter dials on stacked recipe vs RKNUE8: seed42 -13.0, lambda.95 +8.7, lambda.8 +8.7, epochs3 -26.1, lr1.5e-4 +6.0@1040, batch2048 +2.6, batch8192 -4.3, wd0 0.0, wd3e-4 +2.0@1040, target-mat.18 -9.6 (all @400 unless noted). None promotable; noise floor ~±13-25. |
+| `camp_a6_evaldb01.bin` | `a515dc4ac8cbe21c` | 11.71 MB | Stacked recipe + evaldb.tsv@0.1 (290k rows), lr 1e-4. **+3.9 Elo vs RKNUE8 @20ms @1680 reported games** (extension-phase sample), CI [-7.8,+15.7]. Inconclusive micro-dose. |
+| `camp_a6d03.bin` | `5E82EB4C594FD0AC` | 11.71 MB | Stacked + evaldb@0.03 (87k rows), lr 1e-4. **-8.7 Elo vs RKNUE8 @20ms @400**, CI [-33.6,+16.1]. |
+| `camp_may03.bin` | `2746AE467BB39704` | 11.71 MB | Stacked + lich2018-05@0.03 (103k rows), lr 1e-4. **-6.1 Elo vs RKNUE8 @20ms @400**, CI [-29.0,+16.8]. Micro-dose months do not help. |
+| `camp_combo_l95lr15.bin` | `3A838977E63D5DF2` | 11.71 MB | Stacked with lambda 0.95 + lr 1.5e-4 combo. **-4.3 Elo vs RKNUE8 @20ms @400**, CI [-28.4,+19.7]. Both single-dial positives were noise. |
+| `camp_g2b_lamsched.bin` | `30C9D631157CC08E` | 11.71 MB | Stacked with lambda schedule 1.0->0.7 (--lambda-start/end), lr 1e-4. **-0.9 Elo vs RKNUE8 @20ms @400**, CI [-25.9,+24.1]. No gain. |
+| `camp_a3_t80full.bin` | `115770114FDFD3FB` | 11.71 MB | Stacked with full-file test80 40M rows, lr 1e-4. **+0.9 Elo vs RKNUE8 @20ms @400**, CI [-23.1,+24.8]. Data scale alone does not help at H256. |
+| `camp_g1a_phase2.bin` | `C704DA5686A8C58F` | 11.71 MB | Sequential curriculum: test80/oldpos pretrain -> Jan+chess finetune lr5e-5 x1. **+6.9 Elo vs RKNUE8 @20ms @400**, CI [-17.5,+31.5]. Sub-threshold. |
+| `camp_hybrid` (exe only) | `27d2c64` src | — | RKNUE8 net + hybrid_mat=300 (HCE when material imbalance >300cp). **-49.6 Elo vs RKNUE8 @20ms @360**, H0 accepted. Hybrid rejected at this threshold. |
+| `camp_a4_deepelite.bin` | `3CB0CE031A1DC2AD` | 11.71 MB | Champion stack + deep_elite_sf@1.0 (1.2M pos, SF16@20k nodes, July2018 elite ≥2000 TC≥180). **+9.4 Elo vs RKNUE8 @20ms @1040**, CI [-5.8,+24.6]; no decision. Not promoted. |
+| `mix_stack_puz_lr4.bin` | `9FB5758E8C69483B` | 11.71 MB | Stacked recipe + puzzles_sf.tsv@0.3 (295k lichess puzzles labelled SF16@20k nodes), lr 1e-4. **0.0 Elo vs RKNUE8 @20ms @400**, CI [-23.0,+23.0]. Puzzles add nothing. |
+| `mix_3src_t80x3_lr4.bin` | `AC74AD3DBF1DEC64` | 11.71 MB | Stacked recipe with test80 24.0M rows (vs 8.0M), lr 1e-4. **-19.1 Elo vs stacked candidate @20ms @400**, CI [-43.8,+5.4]. More test80 rows hurt. |
+
+## Proven match log
+
+| Match | Time | Games | Result |
+|---|---|---|---|
+| `warm_oldpos` vs `base256_true` | 20 ms | 280 | **+87 Elo**, H1 accepted |
+| `warm_oldpos` vs `base256_true` | 100 ms | 240 | **+98 Elo**, H1 accepted |
+| `bake_sf` vs `bake_xent` | 20 ms | 400 | **+24 Elo**, no decision (LLR 1.22) |
+| `bake_sf` vs `bake_xent` (ext) | 20 ms | 480 | **+19 Elo**, no decision (stopped) |
+| `bake_sf_l05` vs `bake_sf` | 20 ms | 320 | **−57 Elo**, H0 accepted |
+| `bake_sf_e4` vs `bake_sf` | 20 ms | 400 | **−15.6 Elo**, no decision |
+| `bake_sf` vs `warm_oldpos` | 20 ms | 400 | **+32 Elo**, no decision (LLR 1.72) |
+| `bake_sf` vs `base256_true` | 100 ms | 240 | **+88.7 Elo**, H1 accepted (LLR 3.49) |
+| `warm_oldpos` vs BotEval (`ACA05BFA` + netA) | 20 ms | 400 | **+58 Elo**, no decision (LLR 2.87) |
+| `mix_sf` vs `bake_sf` | 20 ms | 160 | **−13 Elo**, CI [−48,+22]; first run invalid (relative exe paths → 240 fake draws) |
+
+| `mix_t80` vs `bake_sf` | 20 ms | 400 | **+6.1 Elo**, CI [-17.9,+30.2], LOS 69%; no decision at max games. |
+| `mix_t80` vs `bake_sf` (invalid run) | 20 ms | 240 | Discarded: relative exe paths -> all-`FileNotFound` fake draws. |
+
+| `mix_t80x3` vs `bake_sf` | 20 ms | 400 | **+4.3 Elo**, CI [-20.4,+29.1], LOS 63.5%; no decision at max games. |
+| `spsa_run2` theta vs `bake_sf` | 20 ms | 800 | **+0.4 Elo**, CI [-16.4,+17.3], LOS 52%; SPSA drift did not transfer. Defaults stay. |
+| `spsa_rknue8_quick` theta vs `RKNUE8` | 20 ms | 400 | **-5.2 Elo**, CI [-30.0,+19.5]; drift does not transfer on the new net either. Defaults stay. |
+| `mix_lic2018` vs `bake_sf` | 20 ms | 680 | **-29.2 Elo**, CI [-48.4,-10.2], LOS 0.1%; H0 accepted. |
+| `lich2018only` vs `bake_sf` | 20 ms | 400 | **-28.7 Elo**, CI [-53.4,-4.3]; corpus itself weaker (not dilution). |
+| `mix_chessmont_lr4` vs `bake_sf` | 20 ms | 400 | **+24.4 Elo**, CI [+0.6,+48.3], LOS 97.7%; no decision at max games. |
+| `mix_lic2018_chess_lr4` vs `bake_sf` | 20 ms | 560 | **+37.4 Elo**, CI [+17.2,+57.8], LOS 100%; H1 accepted. |
+| `mix_lic2018_chess_lr4` vs `bake_sf` | 100 ms | 400 | **+33.1 Elo**, CI [+12.3,+54.2], LOS 99.9%; no decision at max games (consistent). |
+| `mix_4src_lr4` vs `mix_lic2018_chess_lr4` | 20 ms | 1040 | **+5.7 Elo**, CI [-9.3,+20.7], LOS 77.1%; no decision. |
+| `mix_5src_lr4` vs `mix_lic2018_chess_lr4` | 20 ms | 1040 | **0.0 Elo**, CI [-14.9,+14.9]; no decision. Extra months saturated. |
+| `mix_6src_lr4` vs `RKNUE7` | 20 ms | 400 | **+3.5 Elo**, CI [-22.3,+29.2], LOS 60.4%; no decision. |
+| `mix_t80_lr4` vs `bake_sf` | 20 ms | 800 | **+23.5 Elo**, CI [+6.4,+40.7], LOS 99.6%; no decision at max games. |
+| `mix_3src_t80_lr4` vs `RKNUE7` | 20 ms | 1040 | **+18.4 Elo**, CI [+3.1,+33.7], LOS 99.1%; no decision (LLR +2.20). |
+| `mix_3src_t80_lr4` vs `RKNUE7` (ext) | 20 ms | 1320 | **+19.8 Elo**, CI [+6.4,+33.2], LOS 99.8%; H1 accepted. |
+| `mix_3src_t80_lr4` vs `RKNUE7` | 100 ms | 400 | **-0.9 Elo**, CI [-22.2,+20.5]; no decision. Extension running. |
+| `mix_3src_t80_lr4` vs `RKNUE7` (ext) | 100 ms | 1040 | **+8.0 Elo**, CI [-5.6,+21.6], LOS 87.6%; no decision. |
+| `mix_3src_t80_apr_lr4` vs `mix_3src_t80_lr4` | 20 ms | 400 | **0.0 Elo**, CI [-23.9,+23.9]; no decision. |
+| `mix_3src_t80_may_lr4` vs `mix_3src_t80_lr4` | 20 ms | 400 | **-16.5 Elo**, CI [-41.5,+8.3], LOS 9.6%; no decision. |
+| `mix_3src_t80_lr1e5e10` vs `mix_3src_t80_lr4` | 20 ms | 400 | **-6.1 Elo**, CI [-29.9,+17.7]; no decision. |
+| `mix_3src_t80_lr05e4` vs `mix_3src_t80_lr4` | 20 ms | 400 | **-8.7 Elo**, CI [-32.0,+14.5]; no decision. |
+| `mix_3src_t80_jun_lr4` vs `mix_3src_t80_lr4` | 20 ms | 400 | **-6.9 Elo**, CI [-31.2,+17.3]; no decision. |
+| `ft_evaldb_lr05` vs `RKNUE8` | 20 ms | 360 | **-48.6 Elo**, CI [-74.8,-22.8], LOS 0.0%; H0 accepted. |
+| `mix_stack_evaldb_lr4` vs `RKNUE8` | 20 ms | 400 | **-18.3 Elo**, CI [-41.8,+5.1]; no decision. |
+| campaign batch1 (10 experiments) | 20 ms | 400-1040 | All noise vs RKNUE8 stack except epochs3 -26.1. See discoveries.txt. |
+| campaign batch2 (C21/C23/A6) | 20 ms | 400-1040 | draw25 +1.7, gentle continuation -23.5, evaldb@0.1 +14.7@1040. |
+| `camp_a6_evaldb01` vs `RKNUE8` (ext) | 20 ms | 1680 reported | **+3.9 Elo**, CI [-7.8,+15.7]; no decision. |
+| `camp_a6d03` vs `RKNUE8` | 20 ms | 400 | **-8.7 Elo**, CI [-33.6,+16.1]; no decision. |
+| `camp_may03` vs `RKNUE8` | 20 ms | 400 | **-6.1 Elo**, CI [-29.0,+16.8]; no decision. |
+| `camp_combo_l95lr15` vs `RKNUE8` | 20 ms | 400 | **-4.3 Elo**, CI [-28.4,+19.7]; no decision. |
+| `camp_g2b_lamsched` vs `RKNUE8` | 20 ms | 400 | **-0.9 Elo**, CI [-25.9,+24.1]; no decision. |
+| `camp_a3_t80full` vs `RKNUE8` | 20 ms | 400 | **+0.9 Elo**, CI [-23.1,+24.8]; no decision. |
+| `camp_g1a_phase2` vs `RKNUE8` | 20 ms | 400 | **+6.9 Elo**, CI [-17.5,+31.5]; no decision. |
+| `camp_hybrid` (mat300) vs `RKNUE8` | 20 ms | 360 | **-49.6 Elo**, CI [-76.2,-23.5], LOS 0.0%; H0 accepted. |
+| `camp_a4_deepelite` vs `RKNUE8` | 20 ms | 1040 | **+9.4 Elo**, CI [-5.8,+24.6]; no decision (max games). +17.4 @400 first segment. |
+| `mix_stack_puz_lr4` vs `RKNUE8` | 20 ms | 400 | **0.0 Elo**, CI [-23.0,+23.0]; no decision. |
+| `mix_3src_t80x3_lr4` vs `mix_3src_t80_lr4` | 20 ms | 400 | **-19.1 Elo**, CI [-43.8,+5.4]; no decision. |
+| `mix_3src_lic2_lr4` vs `RKNUE7` | 20 ms | 400 | **+0.9 Elo**, CI [-23.4,+25.2]; lichess2.tsv extra source adds nothing. |
+| `mix_lic2018f` vs `bake_sf` | 20 ms | 440 | **-40.5 Elo**, CI [-64.3,-17.0], LOS 0.0%; H0 accepted. Filters/spacing did not help. |
+| `mix_lic2018_lr4` vs `bake_sf` | 20 ms | 1040 | **+21.1 Elo**, CI [+6.7,+35.6], LOS 99.8%; H1 accepted. |
+
+## Search parameters
+
+Every search constant in `src/search.rs` is a runtime knob exposed through
+`setoption name Params value name=value,...`; the `params` UCI command dumps the
+current values, and `tools/spsa.py` tunes them. SPSA run 2 (14 knobs, 24 x 240
+games, sign updates) converged to `rfp_margin 66`, `razor_margin 236`,
+`nmp_eval_div 100`, `lmp_base 4`, ... but that theta scored **+0.4 Elo vs RKNUE6
+over 800 games** (CI [-16.4, +17.3]) — not promoted. Defaults remain.
+A quick re-check on RKNUE8 (12 x 240 games, seed 999) drifted to
+`futility_slope 63`, `see_quiet_margin 16`, `aspiration_max 351`, ... and scored
+**-5.2 Elo vs stock RKNUE8 @20ms @400 games** — also not promoted. The hand-set
+defaults are at a local optimum for both nets; SPSA self-play drift is noise.
+
+Hybrid NNUE/HCE switch by material imbalance (H4, same net both sides): **-49.6 Elo @360 games**, CI [-76.2,-23.5], H0 accepted. Dead end.
+
+## Shipping
+
+**RKNUE8** ships `mix_3src_t80_lr4.bin` (`6D796C168909956E`). The UCI ID is
+`RookChess-RKNUE8`; the file magic stays `RKNUE4` for compatibility.
+`engines/RKNUE8/` holds the release exe (`616A70E73F90AE62`) and `nnue.bin`
+(bench 566917 nodes, signature `450fd7cbcc28399c`); a copy of the net sits at
+the repo root as `nnue.bin`. The lichess bot (`RookLichess/lichess-bot/engines/`)
+is synced to the same exe+net, gm2001 book untouched; previous bot files are
+backed up as `*.bak-0062A0D2` / `*.bak-37580632`.
+RKNUE8 beat RKNUE7 **+19.8 Elo @20ms** (H1 accepted @1320 games) and +8.0 @100ms (@1040).
+
+**RKNUE6** (`bake_sf.bin`, `1C095DCB069C2660`, `engines/RKNUE6/`) is kept intact
+as rollback. RKNUE7 beat it **+37.4 Elo @20ms** (H1 @560 games) and **+33.1 @100ms** (@400).
+`engines/RKNUE7/` is likewise kept intact as rollback.
