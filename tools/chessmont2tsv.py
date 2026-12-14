@@ -76,11 +76,11 @@ def process(raw, st):
             st["skip_elo"] += 1
             return []
     t = TERM.search(raw)
-    if t and t.group(1) in BAD_TERMINATION:
+    if t and (t.group(1) in BAD_TERMINATION or (getattr(A, "skip_time_forfeit", False) and t.group(1) == "Time forfeit")):
         st["skip_termination"] += 1
         return []
     tc = TC.search(raw)
-    if tc and int(tc.group(1)) < MIN_TC_SECONDS:
+    if tc and int(tc.group(1)) < max(MIN_TC_SECONDS, getattr(A, "min_tc_seconds", 0)):
         st["skip_bullet"] += 1
         return []
     m = RES.search(raw)
@@ -219,6 +219,8 @@ def main():
     ap.add_argument("--nodes", type=int, default=3000, help="Stockfish nodes per labelled position")
     ap.add_argument("--workers", type=int, default=max(1, cpu_count() - 1))
     ap.add_argument("--min-elo", type=int, default=1500, help="both players at least this (0 = off)")
+    ap.add_argument("--min-tc-seconds", type=int, default=0, help="skip games with base time control below this (0 = off)")
+    ap.add_argument("--skip-time-forfeit", action="store_true", help="skip games ended by Time forfeit")
     ap.add_argument("--skip-plies", type=int, default=8, help="ignore the opening")
     ap.add_argument("--every", type=int, default=2, help="eval games: keep ~1 in N quiet positions")
     ap.add_argument("--label-every", type=int, default=12, help="engine-labelled games: keep ~1 in N")

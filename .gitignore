@@ -22,3 +22,6 @@ test80-2024-06-jun-2tb7p.min-v2.binpack
 # Python caches
 __pycache__/
 *.pyc
+
+# Downloaded gensfen pilot binaries (F33)
+/tools/gensfen/
