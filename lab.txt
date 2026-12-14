@@ -500,6 +500,21 @@ I12. FACTORIZER ABLATION (from-scratch runs only)
     For from-scratch arch runs (I1-I3, I5, I6): test always-on vs
     on-first-epoch-only vs off as a controlled variable.
 
+J. SPRT VISUALIZER (non-priority, added 2026-12-13)
+---------------------------------------------------
+Problem: SPRT verdicts arrive as terminal text (Elo, CI, LLR per batch).
+The *trajectory* — is the estimate converging, oscillating, driven by a
+few opening pairs — is invisible until you grep logs.
+
+Idea: tools/sprt_viz.py — read a sprt_*.jsonl (per-batch seed, W-D-L, LLR,
+Elo, timestamp) and emit ONE self-contained HTML (no deps, coach.html
+visual style): Elo estimate vs games with 95% CI band, LLR curve vs the
+±2.94 acceptance bounds, per-batch score bars, cumulative W/D/L.
+Optional later: RookCoach app integration (Games-tab style panel fed by
+the server), per-opening-pair score heatmap if the runner logs openings.
+Non-priority: nice for understanding, zero Elo by itself. Build only
+when the queue is idle or it blocks a judgement call.
+
 ORDER OF ATTACK (suggested)
 ---------------------------
 0. G2 + G3 (loss renorm diff, quantization gap) — cheap, may unlock all.
