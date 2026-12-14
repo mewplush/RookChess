@@ -72,6 +72,9 @@ BATCHES = {
         exp("F37", "camp_f37_gensfen_ft", {"--epochs": "1", "--lr": "5e-5"},
             sources=[f"{DATA / 'gensfen3m.tsv'}@1.0"],
             init=str(ROOT / "nets" / "mix_3src_t80_lr4.bin")),
+        exp("B8", "camp_b8_h384",
+            sources=[STACK[0], STACK[1], STACK[2], f"{DATA / 't80_full.tsv'}@1.0"],
+            init=str(ROOT / "nets" / "camp_b8_expanded384.bin")),
     ],
 }
 

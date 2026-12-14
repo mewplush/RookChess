@@ -99,6 +99,12 @@ B7. H=512 with scaled data (A3's 40M rows) + lr 5e-5
     CPW: top engines use HL 1024-3072; Elo gain from width scales
     inversely with time control. Our bot plays blitz — check bot TC first.
 B8. H=384 (middle ground) — same protocol as B7, cheaper.
+    RUNNING 2026-12-14 via WARM-START EXPANSION (tools/expand_net.py):
+    champion H256 net zero-expanded to H384 (new FT columns small-random,
+    new L1 rows zero => function identical at init; bench nodes/sig
+    EXACT match 566917/450fd7cbcc28399c, NPS ~unchanged). Then finetune
+    lr1e-4 x2ep on A3 pool (t80_full). Judge on TC ladder 20/100ms.
+    H const edited locally for the train+stage, reverted after.
 B9. SCReLU activation (CPW: strongest, needs matching trainer+inference
     change and overflow care; our current activation per nnue.rs is
     clipped-linear pairwise — verify before touching).
