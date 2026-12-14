@@ -54,6 +54,7 @@ the classical eval.
 | `camp_g1a_phase2.bin` | `C704DA5686A8C58F` | 11.71 MB | Sequential curriculum: test80/oldpos pretrain -> Jan+chess finetune lr5e-5 x1. **+6.9 Elo vs RKNUE8 @20ms @400**, CI [-17.5,+31.5]. Sub-threshold. |
 | `camp_hybrid` (exe only) | `27d2c64` src | — | RKNUE8 net + hybrid_mat=300 (HCE when material imbalance >300cp). **-49.6 Elo vs RKNUE8 @20ms @360**, H0 accepted. Hybrid rejected at this threshold. |
 | `camp_a4_deepelite.bin` | `3CB0CE031A1DC2AD` | 11.71 MB | Champion stack + deep_elite_sf@1.0 (1.2M pos, SF16@20k nodes, July2018 elite ≥2000 TC≥180). **+1.0 Elo vs RKNUE8 @20ms @1040** (full 1040-game run), CI [-14.2,+16.2]; segments +17.4@400 / +5.2@400. No decision. Not promoted. |
+| `camp_f34_gensfen.bin` | `20168138EF154CA8` | 11.71 MB | Champion stack with gensfen3m@1.0 replacing chessmont_sf (3M nodchip-gensfen self-play pos, depth8 leaf evals, decisive games only; gen 942 rec/s). **+1.7 Elo vs RKNUE8 @20ms @400**, CI [-23.1,+26.6]. No detectable gain. |
 | `mix_stack_puz_lr4.bin` | `9FB5758E8C69483B` | 11.71 MB | Stacked recipe + puzzles_sf.tsv@0.3 (295k lichess puzzles labelled SF16@20k nodes), lr 1e-4. **0.0 Elo vs RKNUE8 @20ms @400**, CI [-23.0,+23.0]. Puzzles add nothing. |
 | `mix_3src_t80x3_lr4.bin` | `AC74AD3DBF1DEC64` | 11.71 MB | Stacked recipe with test80 24.0M rows (vs 8.0M), lr 1e-4. **-19.1 Elo vs stacked candidate @20ms @400**, CI [-43.8,+5.4]. More test80 rows hurt. |
 
@@ -109,6 +110,7 @@ the classical eval.
 | `camp_g1a_phase2` vs `RKNUE8` | 20 ms | 400 | **+6.9 Elo**, CI [-17.5,+31.5]; no decision. |
 | `camp_hybrid` (mat300) vs `RKNUE8` | 20 ms | 360 | **-49.6 Elo**, CI [-76.2,-23.5], LOS 0.0%; H0 accepted. |
 | `camp_a4_deepelite` vs `RKNUE8` | 20 ms | 1040 | **+1.0 Elo**, CI [-14.2,+16.2]; no decision (max games). Segments +17.4@400 / +5.2@400. |
+| `camp_f34_gensfen` vs `RKNUE8` | 20 ms | 400 | **+1.7 Elo**, CI [-23.1,+26.6]; no decision. |
 | `mix_stack_puz_lr4` vs `RKNUE8` | 20 ms | 400 | **0.0 Elo**, CI [-23.0,+23.0]; no decision. |
 | `mix_3src_t80x3_lr4` vs `mix_3src_t80_lr4` | 20 ms | 400 | **-19.1 Elo**, CI [-43.8,+5.4]; no decision. |
 | `mix_3src_lic2_lr4` vs `RKNUE7` | 20 ms | 400 | **+0.9 Elo**, CI [-23.4,+25.2]; lichess2.tsv extra source adds nothing. |
