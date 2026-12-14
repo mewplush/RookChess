@@ -63,6 +63,22 @@ H6 VALLEY / BEST-POINT (added 2026-12-14): Elo vs SF-closeness may be
    rather than generalizable game-position fidelity; T7 requires the
    MAE reduction to be earned on game-distribution training and
    measured on held-out game positions never trained on.
+   FORMALIZATION (user theory, 2026-12-14): alpha = champion (best
+   point so far). beta = hypothetical state much closer to SF
+   (MAE ~15cp on unseen SF labels) AND stronger than alpha.
+   alpha-beta (gamma) = intermediate weaker than BOTH but closer to
+   beta in MAE. Certifying gamma needs a model with: (i) Elo<alpha
+   (CI excl 0), (ii) Elo<beta (needs beta built), (iii) held-out
+   MAE significantly < alpha's, (iv) small MAE on a SECOND unseen SF
+   set (ruler-generalization, not overfit). Existing hint:
+   ft_evaldb MAE41.9 vs alpha 43.6 with Elo-48 — but the 1.7cp gap
+   at n=500 is within noise, NOT certified. Crucial split: the DIP
+   (i)+(iii) is certifiable WITHOUT beta, via a trajectory from alpha
+   toward SF labels on GAME positions with checkpoint measurements
+   (T8). Beta's existence (MAE<=~20 regime AND Elo>alpha inside OUR
+   search) is the expensive open half (T7 rungs R2-R4); gamma
+   existing does not imply beta exists (could be a one-sided slope:
+   closer = weaker throughout the reachable regime).
 
 DISCRIMINATING TESTS (queue)
 T1 (F35): identical gensfen positions, SF16 labels vs depth-8 labels.
@@ -97,6 +113,17 @@ T7 VALLEY-CROSSING LADDER (tests H6 directly; added 2026-12-14):
    across rungs and Elo never exceeds champion CI. Selection by
    held-out MAE is sanctioned ONLY inside this test; promotion still
    requires the SPRT gate at the winning rung.
+T8 TRAJECTORY CERTIFICATION (tests dip existence without beta):
+   (a) Zero-training first: measure held-out MAE of EXISTING weak nets
+   (ft_evaldb_lr05, camp_f37_gensfen_ft, camp_c14_epochs3) vs champion
+   on the T7 ruler — any with MAE significantly < alpha AND known
+   Elo << alpha is a candidate gamma point.
+   (b) Dose trajectory: fine-tune champion on deep_elite_sf (SF16@20k
+   labels on GAME positions) at dose steps (@0.25/@0.5/@1.0, lr2e-5..
+   5e-5), checkpoint each: record (held-out MAE, SPRT200 vs alpha).
+   Dip certified if a checkpoint has MAE<alpha (significant) AND
+   Elo<alpha (CI excl 0). Second unseen set for criterion (iv):
+   Feb screen ref (SF12) as cross-check ruler.
 
 RULE UNTIL SOLVED: no candidate is selected or promoted by
 SF-closeness/agreement/MAE. SF-labelled data only from played-game
