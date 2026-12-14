@@ -277,6 +277,15 @@ SCREEN NOTE 2026-12-14: rookchess UCI ignores `go nodes` (parse_go in
     fix (bench-neutral check required; do AFTER F37 so its SPRT keeps
     the old exe). The nodes-protocol champion screen row (59.5% @3000)
     is invalid and discarded.
+    SCREEN RUN 2026-12-14 (depth protocol, 1200 pos, 13 nets incl.
+    negative controls): agreement 53.0-55.9%, champion 55.0%. Control
+    camp_c14_epochs3 (-26.1 Elo) ties champion; camp_c12 (+8.7) ranks
+    11th of 13. F34 MAE outlier (63.0) with neutral Elo. Conclusion:
+    agreement/MAE vs SF does not resolve same-family strength at any
+    tested protocol (cf. H7). Screen kept as diagnostic only; candidate
+    selection falls back to longer SPRTs on SPRT-point-estimate leaders
+    and to structural experiments (arch/data/search) with >20 Elo
+    expected effects.
 
 G. RESEARCH: HOW STOCKFISH TRAINS (added 2026-12-13)
 ---------------------------------------------------
