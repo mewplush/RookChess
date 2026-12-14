@@ -79,6 +79,23 @@ H6 VALLEY / BEST-POINT (added 2026-12-14): Elo vs SF-closeness may be
    search) is the expensive open half (T7 rungs R2-R4); gamma
    existing does not imply beta exists (could be a one-sided slope:
    closer = weaker throughout the reachable regime).
+   NOTE (2026-12-14): beta-by-MAE (hitting MAE~15 on the ruler) does
+   NOT imply beta-by-Elo (Elo>alpha in OUR engine). beta is a REGION
+   (low MAE AND high Elo); hitting the MAE coordinate says nothing
+   alone about the Elo coordinate. Mechanisms that can strand a
+   low-MAE net below alpha: (a) search interaction — margins/ordering
+   tuned around alpha's eval surface; SF-strength assumes SF search
+   (cf. H4 hybrid: stronger-in-SF trick, -49.6 here); (b) ruler vs
+   search-tree distribution — MAE is measured on game positions, our
+   search visits different ones; (c) result-calibration loss — pure
+   eval-matching (lambda->1) sacrifices drawishness/practical
+   calibration alpha got from result-weighted training (H5);
+   (d) eval-scale/quantization shifts vs Params margins. Also the
+   crossing PATH itself sits in gamma (weaker than alpha) until the
+   far side is actually built and verified — reaching beta's MAE
+   does not retroactively make intermediate states good. Operational
+   rule: a rung only counts as beta if SPRT Elo>alpha (CI excl 0);
+   MAE alone never promotes.
 
 DISCRIMINATING TESTS (queue)
 T1 (F35): identical gensfen positions, SF16 labels vs depth-8 labels.
