@@ -53,8 +53,8 @@ fn set_position(args: &[&str]) -> Option<Game> {
 }
 
 /// Returns (max depth, soft time target, hard time limit) from the tokens after `go`.
-fn parse_go(t: &[&str], white: bool, overhead: u64) -> (i32, Option<Duration>, Option<Duration>) {
-    let (mut depth, mut movetime, mut mtg) = (None, None, None);
+fn parse_go(t: &[&str], white: bool, overhead: u64) -> (i32, Option<Duration>, Option<Duration>, u64) {
+    let (mut depth, mut movetime, mut mtg, mut nodes) = (None, None, None, None);
     let (mut wt, mut bt, mut wi, mut bi) = (None, None, 0u64, 0u64);
     for i in 0..t.len() {
         let v = t.get(i + 1).and_then(|x| x.parse::<u64>().ok());
@@ -66,6 +66,7 @@ fn parse_go(t: &[&str], white: bool, overhead: u64) -> (i32, Option<Duration>, O
             "winc" => wi = v.unwrap_or(0),
             "binc" => bi = v.unwrap_or(0),
             "movestogo" => mtg = v,
+            "nodes" => nodes = v,
             _ => {}
         }
     }
@@ -87,9 +88,9 @@ fn parse_go(t: &[&str], white: bool, overhead: u64) -> (i32, Option<Duration>, O
             None => (None, None),
         }
     };
-    // No depth, no clock and no `infinite`: don't think forever.
-    if hard.is_none() && depth.is_none() && !t.contains(&"infinite") { soft = None; hard = Some(5000); }
-    (depth.unwrap_or(64).min(64) as i32, soft.map(Duration::from_millis), hard.map(Duration::from_millis))
+    // No depth, no clock, no nodes and no `infinite`: don't think forever.
+    if hard.is_none() && depth.is_none() && nodes.is_none() && !t.contains(&"infinite") { soft = None; hard = Some(5000); }
+    (depth.unwrap_or(64).min(64) as i32, soft.map(Duration::from_millis), hard.map(Duration::from_millis), nodes.unwrap_or(0))
 }
 
 const BENCH_FENS: [&str; 54] = [
@@ -412,7 +413,7 @@ fn main() {
             }
             Some("go") => {
                 let white = game.pos.b.side_to_move() == Color::White;
-                let (depth, soft, hard) = parse_go(&t[1..], white, overhead);
+                let (depth, soft, hard, nodes_limit) = parse_go(&t[1..], white, overhead);
                 if let Some(n) = tb_note.take() { println!("info string {n}"); }
                 if let Some(n) = book_note.take() { println!("info string {n}"); }
                 // Opening book: answer instantly, skipping the search (not for analysis/ponder).
@@ -431,6 +432,7 @@ fn main() {
                 let s = searcher.clone();
                 let ponder = t.contains(&"ponder");
                 ctl.hit_ns.store(0, Ordering::SeqCst);
+                ctl.nodes_limit.store(nodes_limit, Ordering::SeqCst);
                 ctl.soft_ms.store(if ponder { soft.map_or(0, |d| d.as_millis() as u64) } else { 0 }, Ordering::SeqCst);
                 // A ponderhit can land mid-iteration; cap that overrun at one normal slice (the ponder time was free).
                 let cap = match (soft, hard) { (Some(s), Some(h)) => h.min(s), (_, h) => h.unwrap_or_default() };

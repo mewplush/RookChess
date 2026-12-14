@@ -20,6 +20,11 @@ pub struct PonderCtl {
     /// Time budget to apply from the `ponderhit` instant; 0 = unlimited.
     pub soft_ms: AtomicU64,
     pub hard_ms: AtomicU64,
+    /// Node budget for the current search (`go nodes N`); 0 = unlimited.
+    /// Checked in `check_time` against each thread's own node counter, so
+    /// with Lazy SMP helpers this is a per-thread approximation (the main
+    /// thread's counter governs when helpers are stopped).
+    pub nodes_limit: AtomicU64,
 }
 
 static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
@@ -811,6 +816,8 @@ impl Searcher {
     fn check_time(&self) -> Result<(), Timeout> {
         if self.stop.load(Ordering::Relaxed) { return Err(Timeout); }
         if let Some(p) = &self.parent_stop { if p.load(Ordering::Relaxed) { return Err(Timeout); } }
+        let nl = self.ctl.nodes_limit.load(Ordering::Relaxed);
+        if nl > 0 && self.total_nodes() >= nl { return Err(Timeout); }
         if self.ctl.pondering.load(Ordering::SeqCst) { return Ok(()); }
         let hit = self.ctl.hit_ns.load(Ordering::SeqCst);
         if hit != 0 {
