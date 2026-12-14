@@ -49,6 +49,18 @@ H4 LABEL ARTIFACTS: fixed-node cp saturates/clips in sharp positions;
 H5 RESULT DILUTION: pushing SF-eval fidelity (lambda->1, SF sources)
    drowns the game-result signal (drawishness/practical chances).
    Counter-data: lambda0.95 was +8.7@400 (unresolved noise).
+H6 VALLEY / BEST-POINT (added 2026-12-14): Elo vs SF-closeness may be
+   NON-MONOTONIC. The champion sits at a local optimum ("best point")
+   for H256; moving partway toward SF (intermediate MAE) leaves that
+   optimum and gets worse, but pushing MUCH further — far lower MAE
+   on UNSEEN SF labels, via capacity+data the intermediate nets lacked
+   — could cross the valley and come out stronger than champion.
+   Under H6, all evidence above is compatible: we have only ever
+   sampled the near slope. ft_evaldb is NOT a counterexample if its
+   closeness came from off-distribution training (analysis positions)
+   rather than generalizable game-position fidelity; T7 requires the
+   MAE reduction to be earned on game-distribution training and
+   measured on held-out game positions never trained on.
 
 DISCRIMINATING TESTS (queue)
 T1 (F35): identical gensfen positions, SF16 labels vs depth-8 labels.
@@ -63,6 +75,26 @@ T5 CORRELATION AUDIT: agreement/MAE vs known SPRT Elo over all saved
    nets; any future proxy must beat r~0 on controls before trusted.
 T6 SHALLOW AGREEMENT: agreement vs SF at OUR depth (depth8) instead of
    SF20k; if it ranks nets by Elo, H3 is supported -> screen changes.
+T7 VALLEY-CROSSING LADDER (tests H6 directly; added 2026-12-14):
+   Fix ONE held-out target set never used in any training: strided
+   positions from a month outside the stack (e.g. Mar 2018), labelled
+   SF16 @depth14, ~20k positions, cached (fen, best, cp). Then climb:
+   successive rungs each reduce held-out MAE via ONE upgrade, all
+   trained on the champion GAME-position pool (never evaldb/analysis):
+     R0 champion RKNUE8 (baseline MAE/Elo)
+     R1 H384 warm-expanded + A3 pool (= B8, running)
+     R2 H512 warm-expanded + A3 pool, lr1e-4 x2
+     R3 best-of R1/R2 with epochs x4 and/or data x2 (t80_full+Feb-Jun
+        game positions @[%eval] or SF-labelled, still game-sourced)
+     R4+ further capacity (H768/H1024) if MAE still falling
+   At EVERY rung record: held-out MAE (the selection metric), train-
+   source val MAE (generalization gap), SPRT400@20ms Elo (100ms for
+   late rungs). Plot Elo vs held-out MAE. H6 SUPPORTED if Elo dips
+   then rises ABOVE champion at a rung with MAE far below champion's
+   (target: <=50% of R0 MAE). H6 DEAD (at our scale) if MAE is halved
+   across rungs and Elo never exceeds champion CI. Selection by
+   held-out MAE is sanctioned ONLY inside this test; promotion still
+   requires the SPRT gate at the winning rung.
 
 RULE UNTIL SOLVED: no candidate is selected or promoted by
 SF-closeness/agreement/MAE. SF-labelled data only from played-game
