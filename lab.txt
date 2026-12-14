@@ -5,6 +5,70 @@ Created 2026-12-13. Champion at time of writing: RKNUE8
 1.19M + test80 8.0M, init base256_true, SF loss, lambda 0.9, lr 1e-4,
 2 epochs, seed 7). Live on the lichess bot. Estimated ~+195 vs base @20ms.
 
+MAIN MISSION (added 2026-12-14): THE CLOSER TO STOCKFISH, THE WEAKER WE PLAY
+-----------------------------------------------------------------------------
+The single most important unexplained phenomenon in this project:
+every time we make our net's evaluations closer to Stockfish's, playing
+strength goes DOWN or stays flat — never up. Solving/understanding
+this is the main mission; it gates all data/label decisions below.
+
+MEASURED EVIDENCE
+- H7 SF-agreement (500 lich2018 positions vs SF16 depth12): ft_evaldb
+  is CLOSEST to SF by cp MAE (41.9) yet plays -48 Elo below champion.
+  RKNUE7 agrees LESS than bake_sf (61.2% vs 62.6% best-move) yet is
+  +37 Elo stronger. Closeness metrics anti-correlate here.
+- Screen calibration 2026-12-14 (1200 Feb held-out, nets depth10 vs
+  SF16 depth12): agreement spans only 53.0-55.9% over 13 nets; the
+  -26.1 Elo control (camp_c14_epochs3) TIES champion (55.0%); the
+  +8.7 net ranks 11th/13. SF-closeness does not rank same-family nets.
+- Eval DB (SF20k-labelled ANALYSIS positions): fine-tune -48.6,
+  stacked@0.5 -18.3, @0.03 -8.7. Distribution poisons play despite
+  accurate cp (val loss even rose for the fine-tune).
+- Gensfen (SF2020 depth-8 leaf labels): stacked +1.7 (neutral),
+  fine-tune -49.0 @400 (clear harm).
+- Puzzles (SF20k labels, tactical positions): stacked 0.0.
+- COUNTERPOINT (key nuance): SF labels on GAME positions do NOT hurt:
+  chessmont_sf is inside champion RKNUE7 (+37.4 measured); Jan-2018
+  lichess [%eval] is in both champions; deep_elite (SF16@20k on July
+  elite game positions) stacked = +1.0 @1040 (neutral, not negative).
+  => The poison tracks position SOURCE (analysis/search vs played
+  games), not SF authorship of the label.
+
+HYPOTHESES (to discriminate, not folklore)
+H1 DISTRIBUTION: SF analysis/search positions are off-distribution for
+   our games and search; matching SF there warps the eval where it is
+   actually used (small-net interference).
+H2 LEARNABILITY/CAPACITY: H256 cannot represent SF's eval; fidelity
+   spends capacity on deep-tactical refinements shallow search cannot
+   use (nnue-pytorch dataset doctrine: eval quality vs learnability).
+H3 SEARCH INTERACTION: SF cp@20k nodes encodes deep-search truth; our
+   depth-8..12 search needs a smoother/coarser eval. Strength is
+   eval x search; agreement measures eval alone under SF's search.
+H4 LABEL ARTIFACTS: fixed-node cp saturates/clips in sharp positions;
+   mate-score scaling mismatches our sigmoid target transform.
+H5 RESULT DILUTION: pushing SF-eval fidelity (lambda->1, SF sources)
+   drowns the game-result signal (drawishness/practical chances).
+   Counter-data: lambda0.95 was +8.7@400 (unresolved noise).
+
+DISCRIMINATING TESTS (queue)
+T1 (F35): identical gensfen positions, SF16 labels vs depth-8 labels.
+T2 LABEL-DEPTH LADDER: same game positions labelled SF depth6 vs
+   depth12 vs 20k nodes, stacked separately (positions fixed).
+T3 CAPACITY INTERACTION (B8 H384 running): if width finally converts
+   SF-closeness into Elo, H2 gains; if agreement rises but Elo falls,
+   H1/H3 gain. Measure screen agreement for B8 explicitly.
+T4 SOURCE LADDER: same SF20k labelling on (a) played-game positions
+   (b) OUR self-play positions (A5/F36) (c) analysis positions.
+T5 CORRELATION AUDIT: agreement/MAE vs known SPRT Elo over all saved
+   nets; any future proxy must beat r~0 on controls before trusted.
+T6 SHALLOW AGREEMENT: agreement vs SF at OUR depth (depth8) instead of
+   SF20k; if it ranks nets by Elo, H3 is supported -> screen changes.
+
+RULE UNTIL SOLVED: no candidate is selected or promoted by
+SF-closeness/agreement/MAE. SF-labelled data only from played-game
+positions, and only with SPRT proof. Game SPRT (or TC ladder) is the
+sole arbiter.
+
 HOW TO RUN ANY OF THESE (the standard loop)
 -------------------------------------------
 1. Change exactly ONE thing vs the champion recipe.
