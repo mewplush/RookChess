@@ -191,6 +191,20 @@ HOW TO RUN ANY OF THESE (the standard loop)
 Cost yardsticks on this machine: train 2ep ~3-7 min, SPRT400@20ms ~6 min,
 SPRT400@100ms ~23 min, SPSA iteration (240 games) ~4 min.
 
+MEASUREMENT RESOLUTION (added 2026-12-14): SPRT CI shrinks as 1/sqrt(n):
+400 games ~+-24 Elo, 1040 ~+-15, ~3000 ~+-9, ~10000 ~+-5. A true
++5..+8 gain needs ~4700 games to exclude 0 — 400-game screens cannot
+see it (near-misses c13/c12/g1a may be real but unresolved). Funnel:
+(1) 400-game screen detects only >~20 effects; (2) point > +3 ->
+extend to ~3000 on a FRESH seed (confirming on selection games =
+overfit); (3) finalists: 100ms x1000 (bot TC) + pentanomial CI (K7,
+paired openings via per-game logs, tighter than trinomial) + H8
+both-TC rule. Sub-resolution gains are harvested by souping (K1),
+not proven individually. Fixed-depth/nodes SPRT (sprt.py
+--depth/--nodes -> rookmatch2 go depth/nodes) removes movetime
+jitter for mechanism tests (K2). There is no cheaper ground truth:
+resolution is bought with games or variance reduction, never free.
+
 DEAD ENDS — DO NOT REPEAT (all measured, see MANIFEST.md)
 ---------------------------------------------------------
 - lr 1e-3 (trainer default): -29..-48 Elo. lr 5e-5 and 1e-5 (any epochs
@@ -785,6 +799,10 @@ K1. WEIGHT SOUP OF SAME-RECIPE NETS (no training)
     confirm the winner on a fresh seed.
 
 K2. SPEED-TAX SEPARATION FOR B8 (fixed depth, not fixed time)
+    [◐ QUEUED stage10 2026-12-14: sprt.py --depth/--nodes passthrough +
+    per-game logging patched (tools/sprt.py, tools/rookmatch2.py,
+    tools/penta.py); depth8/depth10 B8-vs-champion runs after stage9.
+    Note B8 also lost -24.4 @100ms, so speed tax is at most partial.]
     Why: B8 H384 lost -41.9 @20ms, but a wider net is slower; the loss
     may be NPS, not eval quality. Engine ignores `go nodes`, so use
     fixed DEPTH (e.g. depth 8 and depth 10) SPRT400 vs champion with
@@ -819,6 +837,10 @@ K4. LABEL HYGIENE AT TRAIN TIME (tests H4 without new data)
     Row counts removed must be reported with each result.
 
 K5. UCI `go nodes` SUPPORT + NODES-LIMITED MATCH MODE (engine fix)
+    [✓ DONE (engine+runner) 2026-12-14: go nodes shipped bench-exact
+    (a2d4c5b, signature 566917/450fd7cbcc28399c unchanged); rookmatch2
+    --depth pre-existed, --nodes + per-game JSONL added; sprt.py
+    --depth/--nodes/--per-game-log passthrough added (stage10 uses).]
     Why: parse_go lacks the token (SCREEN NOTE), which blocks every
     fixed-nodes comparison and the screen's nodes protocol. Add the
     token, node-limit check in the search loop, and a --nodes mode in

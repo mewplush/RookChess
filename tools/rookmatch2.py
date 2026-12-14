@@ -18,6 +18,7 @@ import random
 import subprocess
 import sys
 import threading
+import json
 import time
 
 import chess
@@ -290,6 +291,9 @@ def main():
     ap.add_argument("--games", type=int, default=40)
     ap.add_argument("--movetime", type=int, default=None)
     ap.add_argument("--depth", type=int, default=None)
+    ap.add_argument("--nodes", type=int, default=None)
+    ap.add_argument("--per-game-file", default=None,
+                    help="append per-game JSONL records (for pentanomial pair analysis)")
     ap.add_argument("--ms", type=int, default=100)
     ap.add_argument("--inc", type=int, default=10)
     ap.add_argument("--openings", type=int, default=20)
@@ -320,6 +324,9 @@ def main():
         if args.depth:
             go = f"go depth {args.depth}"
             timeout = 120.0
+        elif args.nodes:
+            go = f"go nodes {args.nodes}"
+            timeout = 120.0
         elif args.movetime:
             go = f"go movetime {args.movetime}"
             timeout = args.movetime / 1000.0 + 10.0
@@ -346,6 +353,7 @@ def main():
     w = d = l = 0
     plies = 0
     reasons = {}
+    games_log = []
     for i, (res, why, np) in enumerate(results):
         a_white = (i % 2 == 0)
         plies += np
@@ -359,8 +367,19 @@ def main():
         else:
             l += 1
             tag = "-"
+        games_log.append({
+            "seed": args.seed, "game": i, "pair": i // 2,
+            "opening": (i // 2) % len(boards), "a_white": a_white,
+            "white_result": ("1-0" if res == "white" else "0-1" if res == "black" else "1/2"),
+            "plies": np, "why": why,
+        })
         if args.verbose:
             print(f"{i+1:3d} {tag} {why} ({np} plies)")
+
+    if args.per_game_file:
+        with open(args.per_game_file, "a", encoding="utf-8") as gf:
+            for rec in games_log:
+                gf.write(json.dumps(rec) + "\n")
 
     n = w + d + l
     score = (w + 0.5 * d) / n if n else 0.0

@@ -59,6 +59,12 @@ def parse_args():
     ap.add_argument('--cwd-a', default=None)
     ap.add_argument('--cwd-b', default=None)
     ap.add_argument('--movetime', type=int, default=100)
+    ap.add_argument('--depth', type=int, default=None,
+                    help='fixed-depth play (go depth N) instead of movetime')
+    ap.add_argument('--nodes', type=int, default=None,
+                    help='fixed-nodes play (go nodes N) instead of movetime')
+    ap.add_argument('--per-game-log', action='store_true',
+                    help='also write per-game JSONL (<log>.games.jsonl) for pentanomial pair analysis')
     ap.add_argument('--batch', type=int, default=40)
     ap.add_argument('--max', type=int, default=800)
     ap.add_argument('--elo0', type=float, default=0.0)
@@ -394,13 +400,17 @@ def parse_batch(text):
 def main():
     args = parse_args()
     log_path, jsonl_path = setup_logging(args)
+    pergame_path = (jsonl_path.with_name(jsonl_path.name.replace('.jsonl', '.games.jsonl'))
+                    if args.per_game_log else None)
 
     s0, s1 = expected(args.elo0), expected(args.elo1)
     lower = math.log(args.beta / (1 - args.alpha))
     upper = math.log((1 - args.beta) / args.alpha)
 
-    log.info('SPRT elo0=%s elo1=%s alpha=%s beta=%s bounds [%.3f,%.3f] movetime=%s',
-             args.elo0, args.elo1, args.alpha, args.beta, lower, upper, args.movetime)
+    mode_str = (f"depth {args.depth}" if args.depth else f"nodes {args.nodes}" if args.nodes
+                else f"movetime {args.movetime}")
+    log.info('SPRT elo0=%s elo1=%s alpha=%s beta=%s bounds [%.3f,%.3f] mode=%s',
+             args.elo0, args.elo1, args.alpha, args.beta, lower, upper, mode_str)
     log.info('log file: %s', log_path)
     log.debug('python %s on %s', sys.version.split()[0], platform.platform())
     log.debug('argv: %s', ' '.join(sys.argv))
@@ -484,8 +494,16 @@ def main():
             seed = rng.randrange(10 ** 9)
             tag = f'batch {batch_no}'
             cmd = [sys.executable, str(MATCH), '--a', args.a, '--b', args.b, '--games', str(n),
-                   '--movetime', str(args.movetime), '--workers', str(args.workers),
+                   '--workers', str(args.workers),
                    '--openings', str(args.openings), '--seed', str(seed)]
+            if args.depth:
+                cmd += ['--depth', str(args.depth)]
+            elif args.nodes:
+                cmd += ['--nodes', str(args.nodes)]
+            else:
+                cmd += ['--movetime', str(args.movetime)]
+            if pergame_path:
+                cmd += ['--per-game-file', str(pergame_path)]
             if args.cwd_a:
                 cmd += ['--cwd-a', args.cwd_a]
             if args.cwd_b:
