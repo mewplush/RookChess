@@ -63,6 +63,39 @@ H6 VALLEY / BEST-POINT (added 2026-12-14): Elo vs SF-closeness may be
    rather than generalizable game-position fidelity; T7 requires the
    MAE reduction to be earned on game-distribution training and
    measured on held-out game positions never trained on.
+   FORMALIZATION (user theory, 2026-12-14): alpha = champion (best
+   point so far). beta = hypothetical state much closer to SF
+   (MAE ~15cp on unseen SF labels) AND stronger than alpha.
+   alpha-beta (gamma) = intermediate weaker than BOTH but closer to
+   beta in MAE. Certifying gamma needs a model with: (i) Elo<alpha
+   (CI excl 0), (ii) Elo<beta (needs beta built), (iii) held-out
+   MAE significantly < alpha's, (iv) small MAE on a SECOND unseen SF
+   set (ruler-generalization, not overfit). Existing hint:
+   ft_evaldb MAE41.9 vs alpha 43.6 with Elo-48 — but the 1.7cp gap
+   at n=500 is within noise, NOT certified. Crucial split: the DIP
+   (i)+(iii) is certifiable WITHOUT beta, via a trajectory from alpha
+   toward SF labels on GAME positions with checkpoint measurements
+   (T8). Beta's existence (MAE<=~20 regime AND Elo>alpha inside OUR
+   search) is the expensive open half (T7 rungs R2-R4); gamma
+   existing does not imply beta exists (could be a one-sided slope:
+   closer = weaker throughout the reachable regime).
+   NOTE (2026-12-14): beta-by-MAE (hitting MAE~15 on the ruler) does
+   NOT imply beta-by-Elo (Elo>alpha in OUR engine). beta is a REGION
+   (low MAE AND high Elo); hitting the MAE coordinate says nothing
+   alone about the Elo coordinate. Mechanisms that can strand a
+   low-MAE net below alpha: (a) search interaction — margins/ordering
+   tuned around alpha's eval surface; SF-strength assumes SF search
+   (cf. H4 hybrid: stronger-in-SF trick, -49.6 here); (b) ruler vs
+   search-tree distribution — MAE is measured on game positions, our
+   search visits different ones; (c) result-calibration loss — pure
+   eval-matching (lambda->1) sacrifices drawishness/practical
+   calibration alpha got from result-weighted training (H5);
+   (d) eval-scale/quantization shifts vs Params margins. Also the
+   crossing PATH itself sits in gamma (weaker than alpha) until the
+   far side is actually built and verified — reaching beta's MAE
+   does not retroactively make intermediate states good. Operational
+   rule: a rung only counts as beta if SPRT Elo>alpha (CI excl 0);
+   MAE alone never promotes.
 
 DISCRIMINATING TESTS (queue)
 T1 (F35): identical gensfen positions, SF16 labels vs depth-8 labels.
@@ -97,6 +130,41 @@ T7 VALLEY-CROSSING LADDER (tests H6 directly; added 2026-12-14):
    across rungs and Elo never exceeds champion CI. Selection by
    held-out MAE is sanctioned ONLY inside this test; promotion still
    requires the SPRT gate at the winning rung.
+T8 TRAJECTORY CERTIFICATION (tests dip existence without beta):
+   (a) Zero-training first: measure held-out MAE of EXISTING weak nets
+   (ft_evaldb_lr05, camp_f37_gensfen_ft, camp_c14_epochs3) vs champion
+   on the T7 ruler — any with MAE significantly < alpha AND known
+   Elo << alpha is a candidate gamma point.
+   (b) Dose trajectory: fine-tune champion on deep_elite_sf (SF16@20k
+   labels on GAME positions) at dose steps (@0.25/@0.5/@1.0, lr2e-5..
+   5e-5), checkpoint each: record (held-out MAE, SPRT200 vs alpha).
+   Dip certified if a checkpoint has MAE<alpha (significant) AND
+   Elo<alpha (CI excl 0). Second unseen set for criterion (iv):
+   Feb screen ref (SF12) as cross-check ruler.
+T9 ONE-PARAMETER FAMILY (cleaner test, user proposal 2026-12-14):
+   Vary ONLY distance-to-SF along one path; everything else frozen.
+   Axes: x = held-out MAE (alpha right/high, beta left/low), y = Elo.
+   Valley theory predicts an interior DIP (gamma); monotone/flat
+   falsifies. ("Hump" phrasing = same curve with x reversed.)
+   T9a INTERPOLATION alpha<->ft_evaldb (same arch, tools/interp_net.py,
+   w=0/.25/.5/.75/1): zero training cost. GATE: measure held-out MAE
+   range FIRST (Mar ruler); ft_evaldb endpoint is only ~2cp closer
+   (41.9 vs 43.6 @n=500, within noise) — if the path's MAE range is
+   < ~5cp, this family is underpowered on x; spend SPRTs only if the
+   MAE sweep is real. Also note ft_evaldb direction mixes distribution
+   shift (analysis positions) with SF-fidelity.
+   T9b BIGGER-RANGE FAMILY: SF-ward endpoint E = champion fine-tuned
+   aggressively on SF16-labelled GAME positions (deep_elite_sf,
+   lr1e-4 x2ep); interpolate alpha<->E on the same grid. E's MAE drop
+   should be >> ft_evaldb's if game-position SF labels teach SF-eval
+   at all. (Also serves as T8b endpoint.)
+   Per point: (1) MAE on Mar ruler AND on OWN-SEARCH ruler — positions
+   from rookchess self-play games (collect ~100 games' positions,
+   label SF16 depth13; our search visits these, game corpus may not);
+   (2) SPRT1000@20ms vs alpha, fresh seed (CI ~+-12-15); extend bend
+   points to 3000 (CI ~+-8). Lambda-sweep variant deprioritized: our
+   lambda points moved MAE by <3cp (screen) — range too narrow for
+   the cost (5 pts x ~1h at 3k games).
 
 RULE UNTIL SOLVED: no candidate is selected or promoted by
 SF-closeness/agreement/MAE. SF-labelled data only from played-game
@@ -799,6 +867,23 @@ K9. HALFMOVE-CLOCK / REPETITION AWARENESS CHECK (eval-side, no retrain)
     in the last 30 plies). If > ~3% of games, add a repetition-aware
     contempt (avoid repeating when eval > +X) behind a Params knob and
     SPRT400. If < 1%, close the item as not binding.
+
+K10. RETRAIN CONTROL (same recipe, same seed, vs champion)
+    Why: ~20 variants landed within noise of champion and weight-space
+    distances are tiny (tools/net_distance.py, 2026-12-14: champion vs
+    init base256_true FT relL2 = 0.014, cos 0.9999; champion vs seed42
+    rerun 0.004; vs all camp_* variants 0.001-0.008). Is the plateau a
+    converged recipe optimum, or trainer nondeterminism (threaded
+    shuffle/batch accumulation) under every verdict?
+    Test: retrain champion recipe EXACTLY (STACK, init base256_true,
+    lr1e-4 x2ep, seed7, threads3) -> camp_retrain7 (campaign exp RT).
+    Compare: sha256 (identical?), weight distance vs champion, bench
+    signature, SPRT400 (campaign) + fresh-seed SPRT1040 vs champion.
+    Readings: identical hash = deterministic trainer. ~0 Elo + tiny
+    distance = recipe converged (plateau real; variants are nudges).
+    ~0 Elo + large distance = flat basin (soup territory, K1).
+    Elo != 0 beyond CI = run-to-run nondeterminism swamps SPRT400
+    (fix determinism or average seeds before trusting small effects).
 
 (Mark each K item with the usual status line when executed; append
 verdicts to discoveries.txt.)

@@ -78,6 +78,7 @@ BATCHES = {
         exp("B7", "camp_b7_h512",
             sources=[STACK[0], STACK[1], STACK[2], f"{DATA / 't80_full.tsv'}@1.0"],
             init=str(ROOT / "nets" / "camp_b7_expanded512.bin")),
+        exp("RT", "camp_retrain7"),
     ],
 }
 
