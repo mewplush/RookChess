@@ -153,6 +153,7 @@ the classical eval.
 | `camp_e2_scale110` vs `camp_t9b_endpoint` | 20 ms | 400 | **-9.6 Elo**, CI [-33.0,+13.8]; rejected. |
 | `camp_e2_scale090` vs `camp_t9b_endpoint` | 20 ms | 400 | **-2.6 Elo**, CI [-27.2,+21.9]; rejected (scale optimum at 1.0). |
 | `camp_k4_clip1000` vs `camp_t9b_endpoint` | 20 ms | 400 | **-3.5 Elo**, CI [-26.6,+19.6]; clip1000 null. |
+| `camp_k4_dropcp1000` vs `camp_t9b_endpoint` | 20 ms | 400 | **-24.4 Elo**, CI [-48.6,-0.4] (penta [-46.9,-2.1]); rejected. |
 | `camp_k3_caphist` (E net, w=1) vs control exe | 20 ms | 400 | **-5.2 Elo**, CI [-31.1,+20.6]; caphist null (exe-only). |
 | `camp_k4_clip1000` vs `camp_t9b_endpoint` | 20 ms | 400 | **-3.5 Elo**, CI [-26.6,+19.6]; clip1000 null. |
 | `camp_k4_dropcp2000` (=E net) vs `camp_t9b_endpoint` | 20 ms | 400 | **+39.3 Elo** CI [+15.9,+63.0] — ARTIFACT: identical nets (filter no-op on corpora), exe A/B anomaly under replication stage30. |
