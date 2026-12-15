@@ -14,6 +14,7 @@ TARGET = Path(r"D:\nnue-data\t7_target_mar.tsv")
 
 ENGINES = [
     ("champion_H256", ROOT / "engines/mix_3src_t80_lr4"),
+    ("endpointE_H256", ROOT / "engines/camp_t9b_endpoint"),
     ("camp_b8_H384", ROOT / "engines/camp_b8_h384"),
     ("camp_b7_H512", ROOT / "engines/camp_b7_h512"),
 ]

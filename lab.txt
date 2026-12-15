@@ -994,6 +994,13 @@ W4. WIDTH + PREVIOUSLY-POISONOUS DATA (capacity-absorption hypothesis)
     expanded finetune on evaldb @lr5e-5 x1; H384 stacked + gensfen3m.
     Judge fixed-depth + MAE ruler (not 20ms). Any of these beating
     champion at fixed depth reopens the data line at width.
+    UPDATE 2026-12-14 late (user-directed): width programme RE-BASED on
+    new champion candidate E (camp_t9b_endpoint, +23.5 @400, MAE 43.2):
+    W3 expansion init now from E (not RKNUE8), all judging vs E
+    (depth/100ms/MAE/crossover). Stage13 rewired accordingly (bench
+    exactness E vs expanded-from-E checked in-script). If E fails its
+    1040/100ms gate (stage14), baseline reverts to RKNUE8 — all staged
+    folders persist either way.
 
 Decision rule: width ships only if a W-net passes the normal gate
 (H1 or CI excl 0) at >=100ms timed in our engine. Fixed-depth wins
