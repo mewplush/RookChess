@@ -381,6 +381,14 @@ D28. Book tuning for the bot: SPRT with gm2001 beside both exes,
     (makebook CLI exists) sourced from lichess top games.
 D29. Threads scaling check: SPRT Threads=1 vs 4 vs 8 @100ms (Lazy SMP
     efficiency at bot TCs; the bot config may not set Threads at all).
+    D29 RESULT 2026-12-15_st39: bench scaling 1.00x (depth-fixed bench
+    insensitive to helpers) BUT movetime SPRT Threads4-vs-1 @100ms
+    workers1 = +211.3 H1 @140 (83-50-7). Mechanism (go movetime100
+    probe): nodes/move 45.9k/97k/158k/194k, depth 10.2/10.7/11.2/11.2
+    for T1/T2/T3/T4. Bot config ALREADY Threads=3 concurrency=3
+    (reserved=1): captures most of it; T3->T4 adds nodes not depth,
+    oversubscription risk at concurrency 3. Threads are the biggest
+    free lever at short TC when cores are idle — keep bot at >=3.
 
 E. META / INFRA
 ---------------
