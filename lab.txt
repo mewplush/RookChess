@@ -991,6 +991,11 @@ W3. LONG-TRAIN WIDE (the undertraining fix)
     speed confound) + held-out MAE ruler (does MAE finally drop below
     champion 49.0?) + @100ms timed. If depth-Elo and MAE both improve
     over B8, width+training is the lever; then W1 speed work harvests it.
+   W3 RESULT 2026-12-15_st13: -15.6 depth8 / -20.0 nodes30k / -41.9
+   100ms vs E; MAE 51.0 vs E 43.4 (wash-out CONFIRMED: generic pool
+   erased deep_elite specialization). Bench exactness E-expanded OK
+   (561113/5d5b17e2 both). W2: B8 vs E @250ms -30.5 (crossover >250ms
+   vs E; B8 lineage is old champ). W3b (stage17): pool WITH deep_elite.
 
 W4. WIDTH + PREVIOUSLY-POISONOUS DATA (capacity-absorption hypothesis)
     Data that H256 could not absorb without damage (evaldb -48 ft,
