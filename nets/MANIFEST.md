@@ -142,6 +142,8 @@ the classical eval.
 | `camp_w3b_h384e3` vs `camp_t9b_endpoint` | depth 8 fixed | 400 | **-31.4 Elo**, CI [-55.6,-7.4]; rejected. |
 | `camp_w3b_h384e3` vs `camp_t9b_endpoint` | nodes 30000 fixed | 400 | **-13.0 Elo**, CI [-35.4,+9.2]; rejected (point). |
 | `camp_w3b_h384e3` vs `camp_t9b_endpoint` | 100 ms | 400 | **-34.0 Elo**, CI [-56.5,-11.7]; rejected. |
+| `camp_b8_h384` vs `camp_t9b_endpoint` | depth 8 fixed | 400 | **-17.4 Elo**, CI [-39.8,+4.9]; B8 depth edge was vs old champ only. |
+| `camp_b8_h384` vs `camp_t9b_endpoint` | nodes 30000 fixed | 400 | **+3.5 Elo**, CI [-20.0,+27.0]; inconclusive. |
 | `mix_stack_puz_lr4` vs `RKNUE8` | 20 ms | 400 | **0.0 Elo**, CI [-23.0,+23.0]; no decision. |
 | `mix_3src_t80x3_lr4` vs `mix_3src_t80_lr4` | 20 ms | 400 | **-19.1 Elo**, CI [-43.8,+5.4]; no decision. |
 | `mix_3src_lic2_lr4` vs `RKNUE7` | 20 ms | 400 | **+0.9 Elo**, CI [-23.4,+25.2]; lichess2.tsv extra source adds nothing. |

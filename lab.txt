@@ -1004,6 +1004,10 @@ W3. LONG-TRAIN WIDE (the undertraining fix)
    AVX2 add_feat (explicit, nnue.rs) implemented 2026-12-15: bench
    signature identical (561113/5d5b17e2 with E net); idle NPS A/B +
    timed retest queued stage19.
+   STAGE18 MATRIX 2026-12-15: B8 vs E depth8 -17.4 (CI -40..+5),
+   nodes30k +3.5 (CI -20..+27). By transitivity through B8 (same
+   seed/openings), E beats old champ by ~+36 at depth8 vs +10.5 timed
+   pooled — E's edge is bigger at equal depth than at equal time.
 
 W4. WIDTH + PREVIOUSLY-POISONOUS DATA (capacity-absorption hypothesis)
     Data that H256 could not absorb without damage (evaldb -48 ft,
