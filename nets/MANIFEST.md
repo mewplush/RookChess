@@ -61,6 +61,9 @@ the classical eval.
 | `camp_t8_lr15.bin` | `65C919E49AB390A5` | 11.71 MB | T8b dose: champion finetune deep_elite-only lr1e-5 x1ep. **-1.7 @20ms @400** (seed31). Inert (MAE 48.8). |
 | `camp_t8_lr25.bin` | `353BDA01D8B98FF7` | 11.71 MB | T8b dose lr2e-5 x1ep. **+2.6 @20ms @400**. Inert (MAE 48.9). |
 | `camp_t8_lr5.bin` | `ECBD68AA5E60390A` | 11.71 MB | T8b dose lr5e-5 x1ep. **+6.1 @20ms @400**. Inert (MAE 48.7). Gentle SF-label finetune on game positions neither hurts (cf F37 -49) nor moves MAE. |
+| `camp_t9b_endpoint.bin` | `F509CAF26A55EF0A` | 11.71 MB | SF-ward endpoint E: champion finetune deep_elite-only lr1e-4 x2ep (SF16 labels, game positions). **+23.5 @20ms @400** CI [-1.5,+48.7], penta [-1.8,+49.1], LOS 96.7%. Extension to 1040 queued. |
+| `camp_t9b_w50.bin` | `67FA364195F91697` | 11.71 MB | Interp midpoint alpha<->E (w0.5). **+10.4 @20ms @400**. MAE path 49.0/48.5/45.2/43.2/43.2 (w0/.25/.5/.75/1) monotone with Elo rising — no dip on game-position SF path. |
+| `camp_soup4.bin` | `7A8AAA9B3886F9C3` | 11.71 MB | K1 uniform soup champion+seed42+c15+c19. **+9.0 @20ms @1000** CI [-6.6,+24.7], penta [-6.2,+24.3]. MAE 48.9 = champion. Extension to 2000 queued. |
 | `mix_stack_puz_lr4.bin` | `9FB5758E8C69483B` | 11.71 MB | Stacked recipe + puzzles_sf.tsv@0.3 (295k lichess puzzles labelled SF16@20k nodes), lr 1e-4. **0.0 Elo vs RKNUE8 @20ms @400**, CI [-23.0,+23.0]. Puzzles add nothing. |
 | `mix_3src_t80x3_lr4.bin` | `AC74AD3DBF1DEC64` | 11.71 MB | Stacked recipe with test80 24.0M rows (vs 8.0M), lr 1e-4. **-19.1 Elo vs stacked candidate @20ms @400**, CI [-43.8,+5.4]. More test80 rows hurt. |
 
@@ -126,6 +129,9 @@ the classical eval.
 | `camp_t8_lr15` vs `RKNUE8` | 20 ms | 400 | **-1.7 Elo**, CI [-25.6,+22.1]; inert (T8b dose). |
 | `camp_t8_lr25` vs `RKNUE8` | 20 ms | 400 | **+2.6 Elo**, CI [-21.2,+26.4]; inert (T8b dose). |
 | `camp_t8_lr5` vs `RKNUE8` | 20 ms | 400 | **+6.1 Elo**, CI [-17.7,+29.9]; inert (T8b dose). |
+| `camp_t9b_endpoint` vs `RKNUE8` | 20 ms | 400 | **+23.5 Elo**, CI [-1.5,+48.7]; extension running. |
+| `camp_t9b_w50` vs `RKNUE8` | 20 ms | 400 | **+10.4 Elo**, CI [-14.2,+35.2]; interp midpoint. |
+| `camp_soup4` vs `RKNUE8` | 20 ms | 1000 | **+9.0 Elo**, CI [-6.6,+24.7]; extension running. |
 | `mix_stack_puz_lr4` vs `RKNUE8` | 20 ms | 400 | **0.0 Elo**, CI [-23.0,+23.0]; no decision. |
 | `mix_3src_t80x3_lr4` vs `mix_3src_t80_lr4` | 20 ms | 400 | **-19.1 Elo**, CI [-43.8,+5.4]; no decision. |
 | `mix_3src_lic2_lr4` vs `RKNUE7` | 20 ms | 400 | **+0.9 Elo**, CI [-23.4,+25.2]; lichess2.tsv extra source adds nothing. |

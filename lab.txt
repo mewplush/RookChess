@@ -173,6 +173,12 @@ T9 ONE-PARAMETER FAMILY (cleaner test, user proposal 2026-12-14):
    lr1e-4 x2ep); interpolate alpha<->E on the same grid. E's MAE drop
    should be >> ft_evaldb's if game-position SF labels teach SF-eval
    at all. (Also serves as T8b endpoint.)
+   T9b RESULT 2026-12-14: endpoint E (deep_elite lr1e-4 x2ep) +23.5
+   @400 (penta CI -1.8..+49.1, LOS 96.7%); interp50 +10.4; MAE path
+   monotone 49.0->45.2(w50)->43.2(E) with Elo RISING as MAE falls —
+   NO dip on the game-position SF trajectory (contrast ft_evaldb:
+   analysis-position path dips). Soup4 (K1) +9.0 @1000. Extensions
+   (E->1040, soup->2000, E@100ms) running stage14 ahead of stage13.
    Per point: (1) MAE on Mar ruler AND on OWN-SEARCH ruler — positions
    from rookchess self-play games (collect ~100 games' positions,
    label SF16 depth13; our search visits these, game corpus may not);
@@ -806,6 +812,9 @@ duplicate A-J. Same standard loop applies (one change, SPRT400 screen,
 extend only if > +5, fresh seed for confirmation).
 
 K1. WEIGHT SOUP OF SAME-RECIPE NETS (no training)
+    [✓ DONE 2026-12-14: soup4 (champion+seed42+c15+c19) +9.0 @1000
+    (CI -6.6..+24.7, penta similar), MAE 48.9 = champion — inconclusive-
+    positive; extension to 2000 running stage14.]
     Why: ~10 nets share arch and (mostly) init lineage with the champion
     (seed42 rerun, c15, c19, c13, c12, g1a, a4, a3...). Averaging weights
     of near-equal nets often beats every member by a few Elo (model soup).
