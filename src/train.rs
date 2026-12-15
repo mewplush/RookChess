@@ -34,6 +34,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::mpsc;
 use std::thread;
 use std::time::Instant;
@@ -66,6 +67,9 @@ rookchess train <positions.tsv>[@keep[@draw_keep]] [more files ...] [options]
   --threads N
   --seed 1
   --no-factor        train without the shared (piece, square) features
+  --clip-cp 1500     clip |eval| targets to this many cp (training rows only)
+  --drop-cp 0        drop training rows with |eval| above this (0 = off)
+  --drop-check       drop training rows where the side to move is in check
 rookchess evalnet <positions.tsv> <nnue.bin> [--lambda 0.9] [--limit 0] [--val-cap 50000]
   scores a saved net on the same game-disjoint validation split and prints the material probe";
 
@@ -749,6 +753,12 @@ impl CatCounts {
     fn total(&self) -> u64 { self.mat + self.draw + self.norm }
 }
 
+/// Label hygiene (K4): set from CLI in train(); defaults reproduce the
+/// historical behaviour exactly (clip at the long-standing 1500).
+static CLIP_CP: AtomicI32 = AtomicI32::new(1500);
+static DROP_CP: AtomicI32 = AtomicI32::new(0);
+static DROP_CHECK: AtomicBool = AtomicBool::new(false);
+
 #[derive(Clone, Copy)]
 struct Sampling { p_mat: f64, p_draw: f64, p_norm: f64 }
 
@@ -960,7 +970,18 @@ impl RowReader {
                     continue;
                 }
             }
-            let cp = cp.round().clamp(-1500.0, 1500.0) as i16;
+            if !is_val {
+                let drop_cp = DROP_CP.load(Ordering::Relaxed);
+                if drop_cp > 0 && cp.abs() > drop_cp as f32 { self.skipped += 1; continue; }
+                if DROP_CHECK.load(Ordering::Relaxed)
+                    && Board::from_str(fen).map(|bd| *bd.checkers() != chess::BitBoard(0)).unwrap_or(false)
+                {
+                    self.skipped += 1;
+                    continue;
+                }
+            }
+            let clip = CLIP_CP.load(Ordering::Relaxed) as f32;
+            let cp = cp.round().clamp(-clip, clip) as i16;
             if result == 1 { self.stats.draws += 1; }
             if cp.abs() >= 300 { self.stats.big += 1; }
             if is_val {
@@ -1171,6 +1192,9 @@ struct Opt {
     factor: bool,
     loss: LossMode,
     force_save: bool,
+    clip_cp: i32,
+    drop_cp: i32,
+    drop_check: bool,
 }
 
 fn die(msg: &str) -> ! {
@@ -1208,6 +1232,9 @@ fn parse_args(args: &[String]) -> Opt {
         factor: true,
         loss: LossMode::Xent,
         force_save: false,
+        clip_cp: 1500,
+        drop_cp: 0,
+        drop_check: false,
     };
     let mut i = 0;
     while i < args.len() {
@@ -1238,6 +1265,9 @@ fn parse_args(args: &[String]) -> Opt {
             }
             "--force-save" => opt.force_save = true,
             "--no-factor" => opt.factor = false,
+            "--clip-cp" => opt.clip_cp = flag(args, &mut i, "--clip-cp"),
+            "--drop-cp" => opt.drop_cp = flag(args, &mut i, "--drop-cp"),
+            "--drop-check" => opt.drop_check = true,
             s if s.starts_with('-') => die(&format!("unknown option {s}")),
             s => opt.specs.push(s.to_string()),
         }
@@ -1249,6 +1279,8 @@ fn parse_args(args: &[String]) -> Opt {
     if !(0.0..=1.0).contains(&opt.target_draw) { die("target-draw must be between 0 and 1"); }
     if opt.target_mat + opt.target_draw > 0.98 { die("target-mat + target-draw leaves no room for normal positions"); }
     if !(0.0..=0.1).contains(&opt.val_tol) { die("val-tol must be between 0 and 0.1"); }
+    if !(100..=1500).contains(&opt.clip_cp) { die("clip-cp must be between 100 and 1500"); }
+    if !(0..=3000).contains(&opt.drop_cp) { die("drop-cp must be between 0 and 3000"); }
     if opt.epochs == 0 || opt.batch == 0 || opt.threads == 0 || opt.shuffle_buffer == 0 { die("epochs, batch, shuffle-buffer and threads must be at least 1"); }
     if !(0.0..=1.0).contains(&opt.lambda) { die("lambda must be between 0 and 1"); }
     if let Some(v) = opt.lambda_start { if !(0.0..=1.0).contains(&v) { die("lambda-start must be between 0 and 1"); } }
@@ -1303,6 +1335,10 @@ pub fn train(args: &[String]) {
     }
     eprintln!("started parsing...");
     let opt = parse_args(args);
+    CLIP_CP.store(opt.clip_cp, Ordering::Relaxed);
+    DROP_CP.store(opt.drop_cp, Ordering::Relaxed);
+    DROP_CHECK.store(opt.drop_check, Ordering::Relaxed);
+    eprintln!("label hygiene: clip_cp {} drop_cp {} drop_check {}", opt.clip_cp, opt.drop_cp, opt.drop_check);
     eprintln!(
         "HalfKA NNUE  inputs {INPUTS}  hidden {H}  l2 {L2}  out buckets {OB}  factorizer {}  lambda {}  loss {}  threads {}  batch {}  shuffle-buffer {}",
         if opt.factor { "on" } else { "off" }, opt.lambda,
