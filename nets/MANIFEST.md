@@ -65,6 +65,7 @@ the classical eval.
 | `camp_t9b_w50.bin` | `67FA364195F91697` | 11.71 MB | Interp midpoint alpha<->E (w0.5). **+10.4 @20ms @400**. MAE path 49.0/48.5/45.2/43.2/43.2 (w0/.25/.5/.75/1) monotone with Elo rising — no dip on game-position SF path. |
 | `camp_soup4.bin` | `7A8AAA9B3886F9C3` | 11.71 MB | K1 uniform soup champion+seed42+c15+c19. **+3.3 @20ms @2000** CI [-7.8,+14.4] (first 1000: +9.0; extension segment -2.4). MAE 48.9 = champion. Soup effect faded — likely ~0-3 true. |
 | `camp_e2_febmar.bin` | `4ABCF1B3162FC392` | 11.71 MB | E2a: E finetune Feb+Mar lichess-eval game positions lr1e-4 x1ep. +0.9 @20ms @400 vs E — inert. |
+| `camp_e2_scaled.bin` | `C35369C3E27F0C63` | 11.71 MB | K6b per-bucket output rescale (stage21) — DESIGN BUG: fitted slope vs Elo-logit reference (wrong class) shrank output x0.079. **-214.8 @20ms @160** H0-stop. Discarded; corrected slope-ratio version = camp_e2_scaled2 (stage22). |
 | `camp_e2_deep2.bin` | `E8D980FB3274ED02` | 11.71 MB | E2b: E finetune deep_elite again lr5e-5 x1ep. +3.5 @20ms @400 vs E — inert. E recipe saturated at this data/dose. |
 | `camp_w3_h384e6.bin` | `D5A828650231BC6E` | 17.21 MB | H384 from E (warm-expanded, bench-exact), x6ep lr1e-4 on A3 pool WITHOUT deep_elite. depth8 -15.6 / nodes30k -20.0 / 100ms -41.9 vs E; MAE 51.0 (E 43.4). Rejected — wash-out confound (pool erased E specialization). W3b (deep_elite in pool) queued stage17. |
 | `camp_w3b_h384e3.bin` | `67F43FCA390E4CA5` | 17.21 MB | H384 from E, x3ep lr1e-4 on A3 pool + deep_elite@1.0. depth8 -31.4 / nodes30k -13.0 / 100ms -34.0 vs E; MAE 48.0 (E 43.1). Rejected — even corrected pool, expansion+finetune damages E more than new units gain at these doses. |
@@ -138,6 +139,7 @@ the classical eval.
 | `camp_t9b_w50` vs `RKNUE8` | 20 ms | 400 | **+10.4 Elo**, CI [-14.2,+35.2]; interp midpoint. |
 | `camp_soup4` vs `RKNUE8` | 20 ms | 2000 | **+3.3 Elo**, CI [-7.8,+14.4]; no decision (first 1000: +9.0). |
 | `camp_e2_febmar` vs `camp_t9b_endpoint` | 20 ms | 400 | **+0.9 Elo**, CI [-23.4,+25.2]; inert. |
+| `camp_e2_scaled` vs `camp_t9b_endpoint` | 20 ms | 160 | **-214.8 Elo**, CI [-265,-171]; H0 early stop (design bug, see discoveries). |
 | `camp_e2_deep2` vs `camp_t9b_endpoint` | 20 ms | 400 | **+3.5 Elo**, CI [-20.5,+27.5]; inert. |
 | `camp_w3_h384e6` vs `camp_t9b_endpoint` | depth 8 fixed | 400 | **-15.6 Elo**, CI [-40.2,+8.8]; wash-out recipe. |
 | `camp_w3_h384e6` vs `camp_t9b_endpoint` | nodes 30000 fixed | 400 | **-20.0 Elo**, CI [-43.8,+3.6]; wash-out. |
