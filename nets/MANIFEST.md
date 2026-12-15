@@ -58,6 +58,9 @@ the classical eval.
 | `camp_f37_gensfen_ft.bin` | `5C4B757C2E8E281D` | 11.71 MB | Fine-tune RKNUE8 on gensfen3m ONLY (lr5e-5 x1ep). **-49.0 Elo vs RKNUE8 @20ms @400**, CI [-74.9,-23.5]. Rejected: late single-source fine-tunes drag eval distribution (cf. evaldb ft -48, C23 cont -23.5). |
 | `camp_b8_h384.bin` | `2D7FF05B86867F95` | 17.21 MB | H384 warm-expanded from champion (bench-exact at init), finetuned lr1e-4 x2ep on A3 pool (t80_full). **-41.9 @20ms / -24.4 @100ms vs RKNUE8**, both CI excl 0. Rejected as candidate; T7 R1 valley datapoint. K2 fixed-depth test pending. |
 | `camp_b7_h512.bin` | `774C1359768AA31C` | 22.72 MB | H512 warm-expanded from champion (bench-exact at init, NPS 224k vs 277k), finetuned lr1e-4 x2ep on A3 pool. **-46.6 @20ms vs RKNUE8**, CI [-72.6,-21.1]. Rejected. T7 R2: held-out MAE 49.8 ≈ champion 49.0 — warm-expansion width buys no SF fidelity in 2 epochs. |
+| `camp_t8_lr15.bin` | `65C919E49AB390A5` | 11.71 MB | T8b dose: champion finetune deep_elite-only lr1e-5 x1ep. **-1.7 @20ms @400** (seed31). Inert (MAE 48.8). |
+| `camp_t8_lr25.bin` | `353BDA01D8B98FF7` | 11.71 MB | T8b dose lr2e-5 x1ep. **+2.6 @20ms @400**. Inert (MAE 48.9). |
+| `camp_t8_lr5.bin` | `ECBD68AA5E60390A` | 11.71 MB | T8b dose lr5e-5 x1ep. **+6.1 @20ms @400**. Inert (MAE 48.7). Gentle SF-label finetune on game positions neither hurts (cf F37 -49) nor moves MAE. |
 | `mix_stack_puz_lr4.bin` | `9FB5758E8C69483B` | 11.71 MB | Stacked recipe + puzzles_sf.tsv@0.3 (295k lichess puzzles labelled SF16@20k nodes), lr 1e-4. **0.0 Elo vs RKNUE8 @20ms @400**, CI [-23.0,+23.0]. Puzzles add nothing. |
 | `mix_3src_t80x3_lr4.bin` | `AC74AD3DBF1DEC64` | 11.71 MB | Stacked recipe with test80 24.0M rows (vs 8.0M), lr 1e-4. **-19.1 Elo vs stacked candidate @20ms @400**, CI [-43.8,+5.4]. More test80 rows hurt. |
 
@@ -120,6 +123,9 @@ the classical eval.
 | `camp_b8_h384` vs `RKNUE8` | depth 8 fixed | 400 | **+19.1 Elo**, CI [-4.3,+42.7] (penta [-2.2,+40.6]); inconclusive-positive. |
 | `camp_b8_h384` vs `RKNUE8` | depth 10 fixed | 400 | **+10.4 Elo**, CI [-12.4,+33.3] (penta [-10.8,+31.8]); inconclusive-positive. |
 | `camp_b7_h512` vs `RKNUE8` | 20 ms | 400 | **-46.6 Elo**, CI [-72.6,-21.1]; rejected. |
+| `camp_t8_lr15` vs `RKNUE8` | 20 ms | 400 | **-1.7 Elo**, CI [-25.6,+22.1]; inert (T8b dose). |
+| `camp_t8_lr25` vs `RKNUE8` | 20 ms | 400 | **+2.6 Elo**, CI [-21.2,+26.4]; inert (T8b dose). |
+| `camp_t8_lr5` vs `RKNUE8` | 20 ms | 400 | **+6.1 Elo**, CI [-17.7,+29.9]; inert (T8b dose). |
 | `mix_stack_puz_lr4` vs `RKNUE8` | 20 ms | 400 | **0.0 Elo**, CI [-23.0,+23.0]; no decision. |
 | `mix_3src_t80x3_lr4` vs `mix_3src_t80_lr4` | 20 ms | 400 | **-19.1 Elo**, CI [-43.8,+5.4]; no decision. |
 | `mix_3src_lic2_lr4` vs `RKNUE7` | 20 ms | 400 | **+0.9 Elo**, CI [-23.4,+25.2]; lichess2.tsv extra source adds nothing. |

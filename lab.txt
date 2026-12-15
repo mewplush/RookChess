@@ -149,6 +149,13 @@ T8 TRAJECTORY CERTIFICATION (tests dip existence without beta):
    control), C14 MAE48.8 Elo-26 (same MAE, weaker), A4 MAE47.3
    Elo+1.0@1040 (slightly closer, neutral). Dip exists near alpha;
    beta reachability (MAE<<45 with Elo>alpha) remains the open half.
+   T8b RESULT 2026-12-14: gentle doses inert — champion finetune on
+   deep_elite-only lr1e-5/2e-5/5e-5 x1ep: MAE 48.8/48.9/48.7 (champion
+   48.9), Elo -1.7/+2.6/+6.1 @400 seed31. No dip, no gain, no MAE
+   movement (0.2-min trains; movement ~0.1%). SF labels on game
+   positions at gentle dose do NOT hurt (contrast gensfen/evaldb
+   fine-tunes -49/-48). Trajectory needs champion-scale doses (T9b
+   endpoint at lr1e-4 x2ep, stage12).
 T9 ONE-PARAMETER FAMILY (cleaner test, user proposal 2026-12-14):
    Vary ONLY distance-to-SF along one path; everything else frozen.
    Axes: x = held-out MAE (alpha right/high, beta left/low), y = Elo.
