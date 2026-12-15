@@ -380,6 +380,7 @@ D28. Book tuning for the bot: SPRT with gm2001 beside both exes,
     without the book present. Also try a bigger/newer book build
     (makebook CLI exists) sourced from lichess top games.
 D29. Threads scaling check: SPRT Threads=1 vs 4 vs 8 @100ms (Lazy SMP
+    [✓ DONE 2026-12-15: T4-vs-T1 +211 @100ms isolated (nodes 194k vs 46k, depth +1.0); bot already Threads=3/concurrency=3.]
     efficiency at bot TCs; the bot config may not set Threads at all).
     D29 RESULT 2026-12-15_st39: bench scaling 1.00x (depth-fixed bench
     insensitive to helpers) BUT movetime SPRT Threads4-vs-1 @100ms
@@ -393,8 +394,10 @@ D29. Threads scaling check: SPRT Threads=1 vs 4 vs 8 @100ms (Lazy SMP
 E. META / INFRA
 ---------------
 E30. Self-vs-self SPRT sanity (candidate vs itself, different seed):
+    [✓ DONE in substance 2026-12-15: identical-net controls RT +1.7@400/-2.3@1040, depth8 exact 0.0 all-pairs-split.]
     expect ~0.0 ±CI. Run after any harness/tooling change.
 E31. NPS audit: bench nps before/after any search change; a "gain" that
+    [✓ DONE in substance: NPS audits per change throughout (bench sig + probe tables in W-RESEARCH).]
     costs 20% NPS will evaporate at real TCs. Report nodes+time in every
     result, not just Elo.
 E32. SIMD NNUE inference (AVX2 accumulator path): pure speed = free Elo
@@ -859,6 +862,7 @@ K2. SPEED-TAX SEPARATION FOR B8 (fixed depth, not fixed time)
     Cheap: no training, B8 net already exists.
 
 K3. SEARCH-FEATURE AUDIT + ONE-AT-A-TIME ADDITIONS
+    [✓ DONE 2026-12-15: audit complete (countermove existed; missing were conthist+capture hist, both implemented+tested null: conthist -16.5, caphist -5.2, both default-off).]
     Why: SPSA tuned constants, but never checked WHICH features exist.
     Step 1 (30 min, no SPRT): list what search.rs has: singular
     extensions, countermove / continuation history (1-ply, 2-ply),
@@ -910,6 +914,7 @@ K3. SEARCH-FEATURE AUDIT + ONE-AT-A-TIME ADDITIONS
     D24's blind x1.1/x0.9 if ever revisited.
 
 K4. LABEL HYGIENE AT TRAIN TIME (tests H4 without new data)
+    [✓ DONE 2026-12-15: clip1000 -3.5 null; dropcp1000 -24.4 rejected; drop-check/drop-cp2000 no-ops by data construction (labeller pre-filters). Flags in trainer, default off.]
     Why: H4 (label artifacts) is untested; sharp/saturated cp may be
     teaching the net noise. Same stacked sources, champion recipe, ONE
     change each, SPRT400:
@@ -935,6 +940,7 @@ K5. UCI `go nodes` SUPPORT + NODES-LIMITED MATCH MODE (engine fix)
     Enables K2 at fixed nodes and cleaner net-vs-net comparisons.
 
 K6. POST-HOC EVAL SCALE / BIAS CALIBRATION FROM GAME RESULTS
+    [✓ DONE 2026-12-15: closed — slope ratio vs SF 1.099 (sane); global/per-bucket rescale rejected (-52.5); D24 scale x1.1/x0.9 also rejected.]
     Why: D24 tries x1.1 / x0.9 blindly. Fit it: take ~100k game
     positions with known results (held-out, not in training), compute
     champion static eval, fit logistic scale k (and a draw-bias term)
@@ -946,6 +952,7 @@ K6. POST-HOC EVAL SCALE / BIAS CALIBRATION FROM GAME RESULTS
     whether any bucket is mis-scaled (feeds I5).
 
 K7. PAIRED / PENTANOMIAL SPRT REPORTING (measurement upgrade)
+    [✓ DONE 2026-12-15: per-game logging + tools/penta.py shipped; calibrated (E30 degenerate-zero correct; real-run width ratio 0.90-0.99). SPRT LLR still trinomial.]
     Why: openings are played in colour-swapped pairs, so pair-level
     (pentanomial) variance is smaller than per-game trinomial variance:
     the same games give a tighter CI. Our +-24 CI at 400 games may be
@@ -957,6 +964,7 @@ K7. PAIRED / PENTANOMIAL SPRT REPORTING (measurement upgrade)
     (false-positive rate at the new bounds).
 
 K8. RE-JUDGE NOISE-LEVEL NETS ON A TC LADDER
+    [✓ DONE 2026-12-15: c13 -14.8 / c12 -21.7 / g1a -6.1 @100ms vs RKNUE9 — all negative, recipe-dial line closed.]
     Why: every inconclusive net (c15 +6.0, c19 +2.0, a6 +3.9..+14.7,
     g1a +6.9, c13 +8.7, c12 +8.7, a4 +1.0) was judged only at 20ms.
     Wider-eval-quality gains show up more at longer TC (cf. H8, I10).
