@@ -179,6 +179,11 @@ T9 ONE-PARAMETER FAMILY (cleaner test, user proposal 2026-12-14):
    NO dip on the game-position SF trajectory (contrast ft_evaldb:
    analysis-position path dips). Soup4 (K1) +9.0 @1000. Extensions
    (E->1040, soup->2000, E@100ms) running stage14 ahead of stage13.
+   STAGE14 RESULT 2026-12-14: E@1040 cumulative +13.0 (CI -2..+28,
+   extension segment alone +6.5 — first-400 +23.5 was partly luck);
+   E@100ms +5.2 (CI -19..+29). NOT promoted (CIs include 0). Soup
+   faded to +3.3 @2000. Resolution: fresh-seed E 3000@20ms + 1000@100ms
+   (stage15, ahead of width stage13).
    Per point: (1) MAE on Mar ruler AND on OWN-SEARCH ruler — positions
    from rookchess self-play games (collect ~100 games' positions,
    label SF16 depth13; our search visits these, game corpus may not);
