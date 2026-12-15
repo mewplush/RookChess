@@ -1045,6 +1045,18 @@ per-node Acc copies); (3) i8 FT weights (halve traffic; trainer export
 change + accuracy check); (4) dual-net I4 (H256 shallow/fast + H384 deep).
 Stage16 (queued): interleaved NPS rounds + bench-by-depth + static-eval
 timing (tools/width_probe.py) -> % speed-to-recover per H + cost split.
+PROBE RESULT 2026-12-15 (stage16, interleaved x3 rounds, depth10
+middlegame, medians): per-node cost champ H256 1.46us (686k nps),
+E H256 1.42us (704k), B8 H384 1.70us (587k), W3 H384 1.72us (583k),
+B7 H512 1.92us (522k). Rounds tight (+-2%) — v1 probe was
+contaminated, discard it. SPEED-TO-RECOVER: H384 needs +18-20%
+(nodes/sec parity with H256), H512 +33%. Bench-by-depth agrees
+(depth12: 776k/634k/583k for H256/H384/H512). Static eval
+(refresh+cp_white) ~25us/pos for ALL H (H512 35us) — eval path is
+not the tax; per-node cost grows with H => FT update traffic +
+accumulator work in search is the binding cost. W1 target sized:
+~+20% at H384 is the whole ballgame (timed Elo crossover was
+-24@100ms; node parity + fixed-depth quality +19 => collectible).
 
 ORDER OF ATTACK (suggested)
 ---------------------------
