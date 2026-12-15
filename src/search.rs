@@ -90,6 +90,7 @@ pub mod params {
     static HYBRID_MAT: AtomicI32 = AtomicI32::new(5000);
     static CONTHIST_W1: AtomicI32 = AtomicI32::new(0);
     static CONTHIST_W2: AtomicI32 = AtomicI32::new(0);
+    static CAPHIST_W: AtomicI32 = AtomicI32::new(0);
 
     static LMR_BASE: AtomicU64 = AtomicU64::new((0.75f64).to_bits());
     static LMR_DIV: AtomicU64 = AtomicU64::new((2.25f64).to_bits());
@@ -168,6 +169,8 @@ pub mod params {
     pub fn conthist_w1() -> i32 { CONTHIST_W1.load(Ordering::Relaxed) }
     #[inline]
     pub fn conthist_w2() -> i32 { CONTHIST_W2.load(Ordering::Relaxed) }
+    #[inline]
+    pub fn caphist_w() -> i32 { CAPHIST_W.load(Ordering::Relaxed) }
 
     #[inline]
     pub fn lmr_base() -> f64 { f64::from_bits(LMR_BASE.load(Ordering::Relaxed)) }
@@ -326,6 +329,10 @@ pub mod params {
                 let v = value.round() as i64;
                 CONTHIST_W2.store(v.clamp(0, 8) as i32, Ordering::Relaxed);
             }
+            "caphist_w" => {
+                let v = value.round() as i64;
+                CAPHIST_W.store(v.clamp(0, 8) as i32, Ordering::Relaxed);
+            }
             "lmr_base" => {
                 LMR_BASE.store(value.clamp(0.0f64, 3.0f64).to_bits(), Ordering::Relaxed);
             }
@@ -379,6 +386,7 @@ pub mod params {
             "hybrid_mat" => Some(HYBRID_MAT.load(Ordering::Relaxed) as f64),
             "conthist_w1" => Some(CONTHIST_W1.load(Ordering::Relaxed) as f64),
             "conthist_w2" => Some(CONTHIST_W2.load(Ordering::Relaxed) as f64),
+            "caphist_w" => Some(CAPHIST_W.load(Ordering::Relaxed) as f64),
             _ => None,
         }
     }
@@ -391,7 +399,7 @@ pub mod params {
             "see_capture_depth", "see_capture_margin", "singular_min_depth", "singular_depth_margin", "singular_margin", "singular_multi_margin",
             "lmr_base", "lmr_div", "lmr_pv", "lmr_improving", "lmr_check", "lmr_hist_div",
             "qs_futility", "aspiration_delta", "aspiration_max", "aspiration_grow", "aspiration_grow_add", "falling_margin",
-            "hybrid_mat", "conthist_w1", "conthist_w2",
+            "hybrid_mat", "conthist_w1", "conthist_w2", "caphist_w",
         ]
     }
 }
@@ -628,6 +636,7 @@ pub struct Searcher {
     history: Vec<i32>,
     counter: [[Option<ChessMove>; 64]; 6],
     conthist: [Vec<i32>; 2],
+    caphist: Vec<i32>,
     prev: [Option<(usize, usize)>; MAX_PLY + 2],
     evals: [i32; MAX_PLY + 2],
     bufs: Vec<MoveBuf>,
@@ -677,6 +686,7 @@ impl Searcher {
             history: vec![0; 2 * 64 * 64],
             counter: [[None; 64]; 6],
             conthist: [vec![0; 2 * 6 * 64 * 6 * 64], vec![0; 2 * 6 * 64 * 6 * 64]],
+            caphist: vec![0; 2 * 6 * 64 * 6],
             prev: [None; MAX_PLY + 2],
             evals: [NO_EVAL; MAX_PLY + 2],
             bufs: (0..MAX_PLY + 2).map(|_| Vec::new()).collect(),
@@ -730,12 +740,14 @@ impl Searcher {
         self.counter = [[None; 64]; 6];
         self.conthist[0].iter_mut().for_each(|x| *x = 0);
         self.conthist[1].iter_mut().for_each(|x| *x = 0);
+        self.caphist.iter_mut().for_each(|x| *x = 0);
         self.age = 0;
         for h in &mut self.helpers {
             h.history.iter_mut().for_each(|x| *x = 0);
             h.counter = [[None; 64]; 6];
             h.conthist[0].iter_mut().for_each(|x| *x = 0);
             h.conthist[1].iter_mut().for_each(|x| *x = 0);
+            h.caphist.iter_mut().for_each(|x| *x = 0);
             h.age = 0;
         }
     }
@@ -909,6 +921,11 @@ impl Searcher {
         (((stm.to_index() * 6 + pc) * 64 + m.get_dest().to_index()) * 6 + prev.0) * 64 + prev.1
     }
 
+    #[inline]
+    fn caphist_idx(stm: Color, apc: usize, m: ChessMove, vpc: usize) -> usize {
+        ((stm.to_index() * 6 + apc) * 64 + m.get_dest().to_index()) * 6 + vpc
+    }
+
     fn score_move(&self, p: &Pos, m: ChessMove, tt: Option<ChessMove>, ply: usize) -> i32 {
         if Some(m) == tt { return 2_000_000; }
         let b = &p.b;
@@ -919,7 +936,12 @@ impl Searcher {
             let v = b.piece_on(m.get_dest()).map_or(VALUES[0], |x| VALUES[x.to_index()]);
             let a = b.piece_on(m.get_source()).map_or(VALUES[0], |x| VALUES[x.to_index()]);
             let good = v >= a || see_ge(b, m, 0);
-            return if good { 1_000_000 + 10 * v - a } else { -500_000 + 10 * v - a };
+            let base = if good { 1_000_000 + 10 * v - a } else { -500_000 + 10 * v - a };
+            let w = params::caphist_w();
+            if w == 0 { return base; }
+            let apc = b.piece_on(m.get_source()).map_or(0, |x| x.to_index());
+            let vpc = b.piece_on(m.get_dest()).map_or(0, |x| x.to_index());
+            return base + w * self.caphist[Self::caphist_idx(b.side_to_move(), apc, m, vpc)];
         }
         if ply < MAX_PLY {
             if Some(m) == self.killers[ply][0] { return 900_000; }
@@ -1002,6 +1024,18 @@ impl Searcher {
                     }
                 }
             }
+        }
+    }
+
+    /// Capture `m` caused a beta cutoff: update capture history.
+    fn reward_capture(&mut self, stm: Color, b: &Board, m: ChessMove, depth: i32) {
+        let bonus = (160 * depth - 80).min(1600);
+        if let (Some(apc), Some(vpc)) = (
+            b.piece_on(m.get_source()).map(|x| x.to_index()),
+            b.piece_on(m.get_dest()).map(|x| x.to_index()),
+        ) {
+            let j = Self::caphist_idx(stm, apc, m, vpc);
+            Self::bump(&mut self.caphist[j], bonus);
         }
     }
 
@@ -1277,6 +1311,7 @@ impl Searcher {
             }
             if alpha >= beta {
                 if quiet { self.reward(stm, &p.b, m, depth, ply, quiets.as_slice()); }
+                else if is_capture(&p.b, m) { self.reward_capture(stm, &p.b, m, depth); }
                 break;
             }
             if quiet { quiets.push(m); }
