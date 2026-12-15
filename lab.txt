@@ -940,6 +940,56 @@ K10. RETRAIN CONTROL (same recipe, same seed, vs champion)
 (Mark each K item with the usual status line when executed; append
 verdicts to discoveries.txt.)
 
+L. WIDTH EXPLOITATION PROGRAMME (added 2026-12-14 evening, user-directed priority)
+-----------------------------------------------------------------------------------
+Premise (K2 verdict): H384 warm-expanded eval at FIXED DEPTH is >= champion
+(+19.1 @d8, +10.4 @d10, inconclusive-positive) but loses timed everywhere
+tested (-41.9 @20ms, -24.4 @100ms): the loss is a SPEED TAX, not eval quality.
+Also: new units stayed near-random after 2ep at lr1e-4 (held-out MAE never
+moved: 49.9 vs champion 49.0) — width was never actually trained. So width
+is PROMISING but unharvested: two independent deficits (speed, undertraining)
+on top of a possibly better eval. Attack both. NOTE on TCs: bullet (1+0)
+is the WORST case for width (speed tax grows as TC shrinks); the width
+opportunity is blitz/rapid clocks with ponder (~150-500ms/move effective).
+Find the crossover TC where timed Elo >= 0.
+
+W1. SPEED RECOVERY (profile first, then optimize)
+    Probe: middlegame NPS by H (tools/nps_probe.py: depth10 timing on
+    ruler positions for H256/H384/H512 staged exes). Bench depth8 NPS was
+    ~equal (277k/277k/224k) yet timed SPRTs diverge — find where game-time
+    goes: FT accumulator updates on make/unmake (cost ~H per changed
+    feature), accum_l1 AVX2 path (H/32 chunking), cache pressure (FT 11.5MB
+    H256 vs 17.2MB H384 vs 22.7MB H512; rows 512B/768B/1KB).
+    Optimizations to try one at a time (bench signature must stay same
+    for pure-speed changes): vectorized FT add/sub feature loops, i8 FT
+    weights (I6), dual-net depth switching (I4: H256 shallow/fast +
+    H384 deep — harvest K2's fixed-depth gain without timed loss).
+
+W2. CROSSOVER TC MEASUREMENT (existing B8 net, no training)
+    SPRT400 @250ms vs champion (per-game log). Reading with @20ms -41.9
+    and @100ms -24.4: if @250ms >= ~0, width is shippable for blitz/rapid
+    bot play (ponder doubles effective time) even while failing 20ms
+    screens. If still <<0 at 250ms, width needs W1 speed wins first.
+
+W3. LONG-TRAIN WIDE (the undertraining fix)
+    H384 warm-expanded init, A3 pool, lr1e-4 x6 EPOCHS (cosine over 6ep;
+    B8 was x2). Judge at FIXED DEPTH first (depth8/10 SPRT400 — removes
+    speed confound) + held-out MAE ruler (does MAE finally drop below
+    champion 49.0?) + @100ms timed. If depth-Elo and MAE both improve
+    over B8, width+training is the lever; then W1 speed work harvests it.
+
+W4. WIDTH + PREVIOUSLY-POISONOUS DATA (capacity-absorption hypothesis)
+    Data that H256 could not absorb without damage (evaldb -48 ft,
+    gensfen ft -49, puzzles 0.0) may be absorbable at H384/H512 if the
+    failure was capacity interference (H1/H2). Tests (after W3): H384
+    expanded finetune on evaldb @lr5e-5 x1; H384 stacked + gensfen3m.
+    Judge fixed-depth + MAE ruler (not 20ms). Any of these beating
+    champion at fixed depth reopens the data line at width.
+
+Decision rule: width ships only if a W-net passes the normal gate
+(H1 or CI excl 0) at >=100ms timed in our engine. Fixed-depth wins
+alone justify speed work (W1/I4), never promotion.
+
 ORDER OF ATTACK (suggested)
 ---------------------------
 0. G2 + G3 (loss renorm diff, quantization gap) — cheap, may unlock all.
@@ -953,3 +1003,5 @@ ORDER OF ATTACK (suggested)
 7. H4 hybrid eval switch (no retrain, quick SPRT) + H7 SF-agreement
    diagnostic (cheap, informs the width debate with our own nets).
 8. H1/H2 architecture variants only after A3-scale data exists.
+9. L. WIDTH EXPLOITATION (W1-W4): NPS probe -> long-train H384 (W3) ->
+   crossover TC (W2) -> width+poisonous-data (W4). User priority.
