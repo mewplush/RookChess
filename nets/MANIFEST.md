@@ -68,6 +68,8 @@ the classical eval.
 | `camp_e2_scaled.bin` | `C35369C3E27F0C63` | 11.71 MB | K6b per-bucket output rescale (stage21) — DESIGN BUG: fitted slope vs Elo-logit reference (wrong class) shrank output x0.079. **-214.8 @20ms @160** H0-stop. Discarded; corrected slope-ratio version = camp_e2_scaled2 (stage22). |
 | `camp_e2_scaled2.bin` | `05B7EBAF2CE9D616` | 11.71 MB | K6c slope-ratio rescale (engine vs SF slopes on identical self-play positions; overall ratio 1.099). **-52.5 @20ms @360** H0-stop vs E. REJECTED — per-bucket factors noise-dominated (bucket0 degenerate clamp x0.5, opening buckets x1.5-1.9) + margin disruption. K6 closed: engine cp scale already sane. |
 | `camp_e3_deep2.bin` | `E5458B56EE7AB4CA` | 11.71 MB | E3: RKNUE9 finetune deep_elite2 (Aug2018) lr1e-4 x2ep. **-0.0 @20ms @400** vs RKNUE9 (102-196-102 exact symmetry). Inert — E recipe saturates after one deep_elite round. |
+| `camp_e2_scale110.bin` | `4CEA64B8FBC004B3` | 11.71 MB | E output scaled x1.1 (measured slope ratio 1.099). **-9.6 @20ms @400** vs E. Rejected (margin disruption). |
+| `camp_e4_bothdeep.bin` | `D0EA2CF8D43DC98B` | 11.71 MB | E4: RKNUE8 init + deep_elite+deep_elite2 combined lr1e-4 x2ep. **-13.0 @20ms @400** vs E. Rejected (combined-dose from RKNUE8 underperforms sequential E). |
 | `camp_e2_deep2.bin` | `E8D980FB3274ED02` | 11.71 MB | E2b: E finetune deep_elite again lr5e-5 x1ep. +3.5 @20ms @400 vs E — inert. E recipe saturated at this data/dose. |
 | `camp_w3_h384e6.bin` | `D5A828650231BC6E` | 17.21 MB | H384 from E (warm-expanded, bench-exact), x6ep lr1e-4 on A3 pool WITHOUT deep_elite. depth8 -15.6 / nodes30k -20.0 / 100ms -41.9 vs E; MAE 51.0 (E 43.4). Rejected — wash-out confound (pool erased E specialization). W3b (deep_elite in pool) queued stage17. |
 | `camp_w3b_h384e3.bin` | `67F43FCA390E4CA5` | 17.21 MB | H384 from E, x3ep lr1e-4 on A3 pool + deep_elite@1.0. depth8 -31.4 / nodes30k -13.0 / 100ms -34.0 vs E; MAE 48.0 (E 43.1). Rejected — even corrected pool, expansion+finetune damages E more than new units gain at these doses. |
@@ -144,6 +146,8 @@ the classical eval.
 | `camp_e2_scaled` vs `camp_t9b_endpoint` | 20 ms | 160 | **-214.8 Elo**, CI [-265,-171]; H0 early stop (design bug, see discoveries). |
 | `camp_e2_scaled2` vs `camp_t9b_endpoint` | 20 ms | 360 | **-52.5 Elo**, CI [-78.1,-27.5]; H0 early stop. K6 closed. |
 | `camp_e3_deep2` vs `camp_t9b_endpoint` | 20 ms | 400 | **-0.0 Elo**, CI [-24.4,+24.4]; exact tie/inert. |
+| `camp_e2_scale110` vs `camp_t9b_endpoint` | 20 ms | 400 | **-9.6 Elo**, CI [-33.0,+13.8]; rejected. |
+| `camp_e4_bothdeep` vs `camp_t9b_endpoint` | 20 ms | 400 | **-13.0 Elo**, CI [-37.2,+11.0]; rejected. |
 | `camp_e2_deep2` vs `camp_t9b_endpoint` | 20 ms | 400 | **+3.5 Elo**, CI [-20.5,+27.5]; inert. |
 | `camp_w3_h384e6` vs `camp_t9b_endpoint` | depth 8 fixed | 400 | **-15.6 Elo**, CI [-40.2,+8.8]; wash-out recipe. |
 | `camp_w3_h384e6` vs `camp_t9b_endpoint` | nodes 30000 fixed | 400 | **-20.0 Elo**, CI [-43.8,+3.6]; wash-out. |
