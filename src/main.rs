@@ -319,7 +319,7 @@ fn main() {
         match t.first().copied() {
             Some("uci") => {
                 let nnue_on = nnue::loaded().is_some();
-                println!("id name {}", if nnue_on { "RookChess-RKNUE8" } else { "RookChess-RKNUE8-hce" });
+                println!("id name {}", if nnue_on { "RookChess-RKNUE9" } else { "RookChess-RKNUE9-hce" });
                 println!("id author RookChess");
                 println!("info string {}", if nnue_on { "eval nnue" } else { "eval classical" });
                 println!("option name Hash type spin default 128 min 1 max 8192");

@@ -156,14 +156,23 @@ Hybrid NNUE/HCE switch by material imbalance (H4, same net both sides): **-49.6 
 
 ## Shipping
 
-**RKNUE8** ships `mix_3src_t80_lr4.bin` (`6D796C168909956E`). The UCI ID is
-`RookChess-RKNUE8`; the file magic stays `RKNUE4` for compatibility.
-`engines/RKNUE8/` holds the release exe (`616A70E73F90AE62`) and `nnue.bin`
-(bench 566917 nodes, signature `450fd7cbcc28399c`); a copy of the net sits at
+**RKNUE9** ships `camp_t9b_endpoint.bin` (`F509CAF26A55EF0A`): champion RKNUE8
+fine-tuned on deep_elite_sf (SF16@20k labels on July-2018 elite game positions,
+1.2M) at lr1e-4 x2ep. The UCI ID is `RookChess-RKNUE9`; the file magic stays
+`RKNUE4` for compatibility.
+`engines/RKNUE9/` holds the release exe (`E3A333A0408D4F2A`) and `nnue.bin`
+(bench 561113 nodes, signature `5d5b17e29b0f090a` clean folder; bot-dir bench
+548581/`14b54e4d48abf601` with book/TB); a copy of the net sits at
 the repo root as `nnue.bin`. The lichess bot (`RookLichess/lichess-bot/engines/`)
 is synced to the same exe+net, gm2001 book untouched; previous bot files are
-backed up as `*.bak-0062A0D2` / `*.bak-37580632`.
-RKNUE8 beat RKNUE7 **+19.8 Elo @20ms** (H1 accepted @1320 games) and +8.0 @100ms (@1040).
+backed up as `*.bak-616A70E7` / `*.bak-6D796C16`.
+RKNUE9 beat RKNUE8 **+10.5 Elo @20ms pooled @4040** (fresh-seed 3000 alone
++9.6, CI [+0.6,+18.7] excl 0) and **+6.2 @100ms pooled @1400** (non-negative).
+Promoted 2026-12-15.
+
+**RKNUE8** (`mix_3src_t80_lr4.bin`, `6D796C168909956E`, `engines/RKNUE8/`) is
+kept intact as rollback. It beat RKNUE7 **+19.8 Elo @20ms** (H1 accepted @1320
+games) and +8.0 @100ms (@1040).
 
 **RKNUE6** (`bake_sf.bin`, `1C095DCB069C2660`, `engines/RKNUE6/`) is kept intact
 as rollback. RKNUE7 beat it **+37.4 Elo @20ms** (H1 @560 games) and **+33.1 @100ms** (@400).
