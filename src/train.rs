@@ -71,6 +71,7 @@ rookchess train <positions.tsv>[@keep[@draw_keep]] [more files ...] [options]
   --drop-cp 0        drop training rows with |eval| above this (0 = off)
   --drop-check       drop training rows where the side to move is in check
   --freeze-old-half N  hold old H-dim positions fixed (expansion warm-start; 128 for 256->384)
+  --freeze-head        also freeze l1_bias/l2/l2_bias/l3/l3_bias entirely (pure residual learning)
 rookchess evalnet <positions.tsv> <nnue.bin> [--lambda 0.9] [--limit 0] [--val-cap 50000]
   scores a saved net on the same game-disjoint validation split and prints the material probe";
 
@@ -127,7 +128,13 @@ struct Frozen {
     l1: Vec<f32>,
     psq: Vec<f32>,
     psq_s: Vec<f32>,
+    l1_bias: Vec<f32>,
+    l2: Vec<f32>,
+    l2_bias: Vec<f32>,
+    l3: Vec<f32>,
+    l3_bias: Vec<f32>,
     old_half: usize,
+    freeze_head: bool,
 }
 
 struct Model {
@@ -268,7 +275,7 @@ impl Model {
         nnue::quantize(&folded, &self.ft_bias, &self.l1, &self.l1_bias, &self.l3, &self.l3_bias, &self.l2, &self.l2_bias, &psq)
     }
 
-    fn freeze_old(&mut self, old_half: usize) {
+    fn freeze_old(&mut self, old_half: usize, freeze_head: bool) {
         self.frozen = Some(Frozen {
             ft: self.ft.clone(),
             shared: self.shared.clone(),
@@ -276,7 +283,13 @@ impl Model {
             l1: self.l1.clone(),
             psq: self.psq.clone(),
             psq_s: self.psq_s.clone(),
+            l1_bias: self.l1_bias.clone(),
+            l2: self.l2.clone(),
+            l2_bias: self.l2_bias.clone(),
+            l3: self.l3.clone(),
+            l3_bias: self.l3_bias.clone(),
             old_half,
+            freeze_head,
         });
     }
 
@@ -295,7 +308,12 @@ impl Model {
         g0.scale_small(inv);
         let bc1 = 1.0 - 0.9f32.powi(step as i32);
         let bc2 = 1.0 - 0.999f32.powi(step as i32);
-        let fz_small = self.frozen.as_ref().map(|fz| (fz.ft_bias.clone(), fz.l1.clone(), fz.psq_s.clone()));
+        let fz_small = self.frozen.as_ref().map(|fz| {
+            (
+                fz.ft_bias.clone(), fz.l1.clone(), fz.psq_s.clone(),
+                fz.l1_bias.clone(), fz.l2.clone(), fz.l2_bias.clone(), fz.l3.clone(), fz.l3_bias.clone(),
+            )
+        });
         adam_slice(&mut self.ft_bias, &mut self.m_ft_bias, &mut self.v_ft_bias, &g0.ft_bias, lr, bc1, bc2, wd);
         adam_slice(&mut self.l1, &mut self.m_l1, &mut self.v_l1, &g0.l1, lr, bc1, bc2, wd);
         adam_slice(&mut self.l1_bias, &mut self.m_l1_bias, &mut self.v_l1_bias, &g0.l1_bias, lr, bc1, bc2, wd);
@@ -304,7 +322,7 @@ impl Model {
         adam_slice(&mut self.l3, &mut self.m_l3, &mut self.v_l3, &g0.l3, lr, bc1, bc2, wd);
         adam_slice(&mut self.l3_bias, &mut self.m_l3_bias, &mut self.v_l3_bias, &g0.l3_bias, lr, bc1, bc2, wd);
         adam_slice(&mut self.psq_s, &mut self.m_psq_s, &mut self.v_psq_s, &g0.psq_s, lr, bc1, bc2, wd);
-        if let (Some(fz), Some((fb, l1s, psqs))) = (&self.frozen, &fz_small) {
+        if let (Some(fz), Some((fb, l1s, psqs, l1b, l2s, l2bs, l3s, l3bs))) = (&self.frozen, &fz_small) {
             for k in 0..H {
                 if Self::is_old(k, fz.old_half) { self.ft_bias[k] = fb[k]; }
             }
@@ -314,6 +332,13 @@ impl Model {
                 }
             }
             self.psq_s.copy_from_slice(psqs);
+            if fz.freeze_head {
+                self.l1_bias.copy_from_slice(l1b);
+                self.l2.copy_from_slice(l2s);
+                self.l2_bias.copy_from_slice(l2bs);
+                self.l3.copy_from_slice(l3s);
+                self.l3_bias.copy_from_slice(l3bs);
+            }
         }
         let gs: &[Grad] = &*gs;
 
@@ -1259,6 +1284,7 @@ struct Opt {
     drop_cp: i32,
     drop_check: bool,
     freeze_old_half: usize,
+    freeze_head: bool,
 }
 
 fn die(msg: &str) -> ! {
@@ -1300,6 +1326,7 @@ fn parse_args(args: &[String]) -> Opt {
         drop_cp: 0,
         drop_check: false,
         freeze_old_half: 0,
+        freeze_head: false,
     };
     let mut i = 0;
     while i < args.len() {
@@ -1334,6 +1361,7 @@ fn parse_args(args: &[String]) -> Opt {
             "--drop-cp" => opt.drop_cp = flag(args, &mut i, "--drop-cp"),
             "--drop-check" => opt.drop_check = true,
             "--freeze-old-half" => opt.freeze_old_half = flag(args, &mut i, "--freeze-old-half"),
+            "--freeze-head" => opt.freeze_head = true,
             s if s.starts_with('-') => die(&format!("unknown option {s}")),
             s => opt.specs.push(s.to_string()),
         }
@@ -1496,8 +1524,8 @@ pub fn train(args: &[String]) {
         eprintln!("warm start from {init} (shared factorizer off, folded tables loaded)");
     }
     if opt.freeze_old_half > 0 {
-        model.freeze_old(opt.freeze_old_half);
-        eprintln!("freeze-old active: old_half={} (old H-dim positions restored every step)", opt.freeze_old_half);
+        model.freeze_old(opt.freeze_old_half, opt.freeze_head);
+        eprintln!("freeze-old active: old_half={} freeze_head={} (old positions restored every step)", opt.freeze_old_half, opt.freeze_head);
     }
     let mut grads: Vec<Grad> = (0..opt.threads).map(|_| Grad::new()).collect();
 

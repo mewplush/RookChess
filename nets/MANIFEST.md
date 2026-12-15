@@ -75,6 +75,7 @@ the classical eval.
 | `camp_e2_deep2.bin` | `E8D980FB3274ED02` | 11.71 MB | E2b: E finetune deep_elite again lr5e-5 x1ep. +3.5 @20ms @400 vs E — inert. E recipe saturated at this data/dose. |
 | `camp_w3_h384e6.bin` | `D5A828650231BC6E` | 17.21 MB | H384 from E (warm-expanded, bench-exact), x6ep lr1e-4 on A3 pool WITHOUT deep_elite. depth8 -15.6 / nodes30k -20.0 / 100ms -41.9 vs E; MAE 51.0 (E 43.4). Rejected — wash-out confound (pool erased E specialization). W3b (deep_elite in pool) queued stage17. |
 | `camp_w3b_h384e3.bin` | `67F43FCA390E4CA5` | 17.21 MB | H384 from E, x3ep lr1e-4 on A3 pool + deep_elite@1.0. depth8 -31.4 / nodes30k -13.0 / 100ms -34.0 vs E; MAE 48.0 (E 43.1). Rejected — even corrected pool, expansion+finetune damages E more than new units gain at these doses. |
+| `camp_w3c_frozen.bin` | `EBC9F144060985ED` | 17.21 MB | H384 from E, old units FROZEN (snapshot+restore verified), head free, x3ep A3+deep_elite. depth8 -13.0 / nodes30k -7.8 / 100ms -45.6 vs E; MAE 46.9. Rejected — free shared head drift is the damage channel (W3d pure-freeze queued stage36). |
 | `mix_stack_puz_lr4.bin` | `9FB5758E8C69483B` | 11.71 MB | Stacked recipe + puzzles_sf.tsv@0.3 (295k lichess puzzles labelled SF16@20k nodes), lr 1e-4. **0.0 Elo vs RKNUE8 @20ms @400**, CI [-23.0,+23.0]. Puzzles add nothing. |
 | `mix_3src_t80x3_lr4.bin` | `AC74AD3DBF1DEC64` | 11.71 MB | Stacked recipe with test80 24.0M rows (vs 8.0M), lr 1e-4. **-19.1 Elo vs stacked candidate @20ms @400**, CI [-43.8,+5.4]. More test80 rows hurt. |
 
@@ -163,6 +164,9 @@ the classical eval.
 | `camp_w3b_h384e3` vs `camp_t9b_endpoint` | depth 8 fixed | 400 | **-31.4 Elo**, CI [-55.6,-7.4]; rejected. |
 | `camp_w3b_h384e3` vs `camp_t9b_endpoint` | nodes 30000 fixed | 400 | **-13.0 Elo**, CI [-35.4,+9.2]; rejected (point). |
 | `camp_w3b_h384e3` vs `camp_t9b_endpoint` | 100 ms | 400 | **-34.0 Elo**, CI [-56.5,-11.7]; rejected. |
+| `camp_w3c_frozen` vs `camp_t9b_endpoint` | depth 8 fixed | 400 | **-13.0 Elo**, CI [-36.2,+10.0]; frozen-old rejected. |
+| `camp_w3c_frozen` vs `camp_t9b_endpoint` | nodes 30000 fixed | 400 | **-7.8 Elo**, CI [-30.9,+15.2]; frozen-old rejected. |
+| `camp_w3c_frozen` vs `camp_t9b_endpoint` | 100 ms | 360 | **-45.6 Elo**, CI [-70.1,-21.5]; H0 early stop. |
 | `camp_b8_h384` vs `camp_t9b_endpoint` | depth 8 fixed | 400 | **-17.4 Elo**, CI [-39.8,+4.9]; B8 depth edge was vs old champ only. |
 | `camp_b8_h384` vs `camp_t9b_endpoint` | nodes 30000 fixed | 400 | **+3.5 Elo**, CI [-20.0,+27.0]; inconclusive. |
 | `camp_b8_h384` (old exe) vs `camp_t9b_endpoint` | 100 ms | 320 | **-42.6 Elo**, CI [-66.9,-18.6]; H0 early stop. |
