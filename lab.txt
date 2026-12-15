@@ -1069,6 +1069,15 @@ not the tax; per-node cost grows with H => FT update traffic +
 accumulator work in search is the binding cost. W1 target sized:
 ~+20% at H384 is the whole ballgame (timed Elo crossover was
 -24@100ms; node parity + fixed-depth quality +19 => collectible).
+AVX2 RESULT 2026-12-15_st19: explicit AVX2 add_feat is bench-exact
+(all widths; H384 528943/8c9129fa both exes @Threads=1) but buys only
+~+2% NPS (707764->724744 @depth10) — LLVM already auto-vectorized the
+scalar loop. Timed B8old vs B8fast @100ms vs E: -42.6@320 vs
+-50.0@280 (both H0 early-stop, CIs overlap; +2% is Elo-invisible).
+Conclusion: H384 tax is MEMORY TRAFFIC (FT row bytes), not
+instructions. Remaining speed levers: i8 FT weights (halve traffic),
+apply/undo accumulator in-place updates, dual-net I4. Stage20: E2
+curriculum iteration (E + Feb/Mar, E + deep_elite again).
 
 ORDER OF ATTACK (suggested)
 ---------------------------
