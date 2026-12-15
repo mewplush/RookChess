@@ -65,6 +65,7 @@ the classical eval.
 | `camp_t9b_w50.bin` | `67FA364195F91697` | 11.71 MB | Interp midpoint alpha<->E (w0.5). **+10.4 @20ms @400**. MAE path 49.0/48.5/45.2/43.2/43.2 (w0/.25/.5/.75/1) monotone with Elo rising — no dip on game-position SF path. |
 | `camp_soup4.bin` | `7A8AAA9B3886F9C3` | 11.71 MB | K1 uniform soup champion+seed42+c15+c19. **+3.3 @20ms @2000** CI [-7.8,+14.4] (first 1000: +9.0; extension segment -2.4). MAE 48.9 = champion. Soup effect faded — likely ~0-3 true. |
 | `camp_w3_h384e6.bin` | `D5A828650231BC6E` | 17.21 MB | H384 from E (warm-expanded, bench-exact), x6ep lr1e-4 on A3 pool WITHOUT deep_elite. depth8 -15.6 / nodes30k -20.0 / 100ms -41.9 vs E; MAE 51.0 (E 43.4). Rejected — wash-out confound (pool erased E specialization). W3b (deep_elite in pool) queued stage17. |
+| `camp_w3b_h384e3.bin` | `67F43FCA390E4CA5` | 17.21 MB | H384 from E, x3ep lr1e-4 on A3 pool + deep_elite@1.0. depth8 -31.4 / nodes30k -13.0 / 100ms -34.0 vs E; MAE 48.0 (E 43.1). Rejected — even corrected pool, expansion+finetune damages E more than new units gain at these doses. |
 | `mix_stack_puz_lr4.bin` | `9FB5758E8C69483B` | 11.71 MB | Stacked recipe + puzzles_sf.tsv@0.3 (295k lichess puzzles labelled SF16@20k nodes), lr 1e-4. **0.0 Elo vs RKNUE8 @20ms @400**, CI [-23.0,+23.0]. Puzzles add nothing. |
 | `mix_3src_t80x3_lr4.bin` | `AC74AD3DBF1DEC64` | 11.71 MB | Stacked recipe with test80 24.0M rows (vs 8.0M), lr 1e-4. **-19.1 Elo vs stacked candidate @20ms @400**, CI [-43.8,+5.4]. More test80 rows hurt. |
 
@@ -138,6 +139,9 @@ the classical eval.
 | `camp_w3_h384e6` vs `camp_t9b_endpoint` | nodes 30000 fixed | 400 | **-20.0 Elo**, CI [-43.8,+3.6]; wash-out. |
 | `camp_w3_h384e6` vs `camp_t9b_endpoint` | 100 ms | 400 | **-41.9 Elo**, CI [-66.3,-17.9]; rejected. |
 | `camp_b8_h384` vs `camp_t9b_endpoint` | 250 ms | 400 | **-30.5 Elo**, CI [-51.0,-10.1]; crossover >250ms vs E (B8 lineage: old champ). |
+| `camp_w3b_h384e3` vs `camp_t9b_endpoint` | depth 8 fixed | 400 | **-31.4 Elo**, CI [-55.6,-7.4]; rejected. |
+| `camp_w3b_h384e3` vs `camp_t9b_endpoint` | nodes 30000 fixed | 400 | **-13.0 Elo**, CI [-35.4,+9.2]; rejected (point). |
+| `camp_w3b_h384e3` vs `camp_t9b_endpoint` | 100 ms | 400 | **-34.0 Elo**, CI [-56.5,-11.7]; rejected. |
 | `mix_stack_puz_lr4` vs `RKNUE8` | 20 ms | 400 | **0.0 Elo**, CI [-23.0,+23.0]; no decision. |
 | `mix_3src_t80x3_lr4` vs `mix_3src_t80_lr4` | 20 ms | 400 | **-19.1 Elo**, CI [-43.8,+5.4]; no decision. |
 | `mix_3src_lic2_lr4` vs `RKNUE7` | 20 ms | 400 | **+0.9 Elo**, CI [-23.4,+25.2]; lichess2.tsv extra source adds nothing. |

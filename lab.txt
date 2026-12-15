@@ -996,6 +996,14 @@ W3. LONG-TRAIN WIDE (the undertraining fix)
    erased deep_elite specialization). Bench exactness E-expanded OK
    (561113/5d5b17e2 both). W2: B8 vs E @250ms -30.5 (crossover >250ms
    vs E; B8 lineage is old champ). W3b (stage17): pool WITH deep_elite.
+   W3b RESULT 2026-12-15_st17: depth8 -31.4 / nodes30k -13.0 / 100ms
+   -34.0 vs E; MAE 48.0 vs E 43.1. Even with deep_elite in pool,
+   expansion+finetune damages E more than new units gain (all three
+   warm-expansion recipes now negative vs their H256 bases at fixed
+   depth/nodes, except B8 vs OLD champ +19.1 — baseline-relative).
+   AVX2 add_feat (explicit, nnue.rs) implemented 2026-12-15: bench
+   signature identical (561113/5d5b17e2 with E net); idle NPS A/B +
+   timed retest queued stage19.
 
 W4. WIDTH + PREVIOUSLY-POISONOUS DATA (capacity-absorption hypothesis)
     Data that H256 could not absorb without damage (evaldb -48 ft,

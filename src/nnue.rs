@@ -308,6 +308,12 @@ pub(crate) fn quantize(ft: &[f32], ft_bias: &[f32], l1: &[f32], l1_bias: &[f32],
 impl Network {
     #[inline(always)]
     fn add_feat(&self, acc: &mut [i16; H], psq: &mut [i32; OB], feat: usize, sign: i32) {
+        #[cfg(target_arch = "x86_64")]
+        if has_avx2() {
+            // SAFETY: AVX2 support was just verified at run time.
+            unsafe { self.add_feat_avx2(acc, psq, feat, sign) }
+            return;
+        }
         let w = &self.ft[feat * H..feat * H + H];
         let p = &self.psqt[feat * OB..feat * OB + OB];
         if sign > 0 {
@@ -315,6 +321,33 @@ impl Network {
             for i in 0..OB { psq[i] += p[i]; }
         } else {
             for i in 0..H { acc[i] = acc[i].wrapping_sub(w[i]); }
+            for i in 0..OB { psq[i] -= p[i]; }
+        }
+    }
+
+    /// Explicit AVX2 feature add/sub (the auto-vectorized scalar loop in
+    /// add_feat is the hot path of every search node; H is a multiple of
+    /// 16 for all supported widths 256/384/512).
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    unsafe fn add_feat_avx2(&self, acc: &mut [i16; H], psq: &mut [i32; OB], feat: usize, sign: i32) {
+        use std::arch::x86_64::*;
+        debug_assert!(H % 16 == 0);
+        let w = &self.ft[feat * H..feat * H + H];
+        let p = &self.psqt[feat * OB..feat * OB + OB];
+        if sign > 0 {
+            for i in (0..H).step_by(16) {
+                let a = _mm256_loadu_si256(acc.as_ptr().add(i) as *const __m256i);
+                let b = _mm256_loadu_si256(w.as_ptr().add(i) as *const __m256i);
+                _mm256_storeu_si256(acc.as_mut_ptr().add(i) as *mut __m256i, _mm256_add_epi16(a, b));
+            }
+            for i in 0..OB { psq[i] += p[i]; }
+        } else {
+            for i in (0..H).step_by(16) {
+                let a = _mm256_loadu_si256(acc.as_ptr().add(i) as *const __m256i);
+                let b = _mm256_loadu_si256(w.as_ptr().add(i) as *const __m256i);
+                _mm256_storeu_si256(acc.as_mut_ptr().add(i) as *mut __m256i, _mm256_sub_epi16(a, b));
+            }
             for i in 0..OB { psq[i] -= p[i]; }
         }
     }
