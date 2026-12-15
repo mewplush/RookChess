@@ -1044,6 +1044,11 @@ W3. LONG-TRAIN WIDE (the undertraining fix)
    nodes30k +3.5 (CI -20..+27). By transitivity through B8 (same
    seed/openings), E beats old champ by ~+36 at depth8 vs +10.5 timed
    pooled — E's edge is bigger at equal depth than at equal time.
+   W3C RESULT 2026-12-15_st34: freeze-old-units verified exact (old
+   diff 0.0, new learned) yet depth8 -13.0 / nodes30k -7.8 / 100ms
+   -45.6 vs E; MAE 46.9 vs E 43.1. Damage channel = free shared head
+   drift (l2_bias mean diff 394). W3d pure-freeze (head too, --freeze-head
+   implemented) queued stage36.
 
 W4. WIDTH + PREVIOUSLY-POISONOUS DATA (capacity-absorption hypothesis)
     Data that H256 could not absorb without damage (evaldb -48 ft,
