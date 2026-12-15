@@ -58,7 +58,10 @@ def play_games(seeds):
             if not pv:
                 break
             sc = info["score"].white()
-            cp = 2000.0 if sc.is_mate() and sc.score() > 0 else (-2000.0 if sc.is_mate() else float(sc.score()))
+            if sc.is_mate():
+                cp = 2000.0 if sc.mate() > 0 else -2000.0
+            else:
+                cp = float(sc.score())
             if ply >= 8:
                 recs.append((board.fen(), cp, len(board.piece_map())))
             board.push(pv[0])
