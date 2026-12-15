@@ -875,6 +875,14 @@ K3. SEARCH-FEATURE AUDIT + ONE-AT-A-TIME ADDITIONS
     positions, engine cp scale = 0.75x lichess SF cp (x75 328 vs 434cp);
     per-bucket variation tracks human outcome noise (endgame sharp).
     Actionable fit needs ENGINE self-play results -> stage21 (K6b).
+    K6 RESULT 2026-12-15 (stages21-22): stage21 bug (wrong reference
+    scale, -214 discarded). Stage22 corrected slope-RATIO fit on
+    self-play positions: overall ratio 1.099 (engine cp ~ SF scale,
+    sane); per-bucket ratios noise (degenerate endgame bucket,
+    opening buckets x1.5-1.9 from near-zero slopes) -> rescaled net
+    -52.5 @360 rejected. K6 CLOSED: calibration is fine; per-bucket
+    output rescaling only disrupts tuned margins. Global scale is
+    D24's blind x1.1/x0.9 if ever revisited.
 
 K4. LABEL HYGIENE AT TRAIN TIME (tests H4 without new data)
     Why: H4 (label artifacts) is untested; sharp/saturated cp may be
