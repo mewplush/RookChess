@@ -878,6 +878,8 @@ K3. SEARCH-FEATURE AUDIT + ONE-AT-A-TIME ADDITIONS
     the dropcp +39.3@400 identical-net anomaly is under replication
     (stage30: fresh seed + interleaved bench). K4a/K4c dead by data
     construction; flags remain in trainer (default off) harmless.
+    REPLICATION 2026-12-15_st30/31: seed99 +3.5, seed123 -0.9 (bench
+    A slower 1.7%) — original +39.3 was a fluke sample. K4 closed.
     CONTHIST RESULT 2026-12-15_st24: w1=w2=1 ordering-only -16.5
     @400 (CI -41..+8) vs identical-exe control — parked (default off).
     Countermove history was ALREADY implemented (table+prev+700k
