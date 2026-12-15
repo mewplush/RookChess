@@ -88,6 +88,8 @@ pub mod params {
     static ASPIRATION_GROW_ADD: AtomicI32 = AtomicI32::new(4);
     static FALLING_MARGIN: AtomicI32 = AtomicI32::new(30);
     static HYBRID_MAT: AtomicI32 = AtomicI32::new(5000);
+    static CONTHIST_W1: AtomicI32 = AtomicI32::new(0);
+    static CONTHIST_W2: AtomicI32 = AtomicI32::new(0);
 
     static LMR_BASE: AtomicU64 = AtomicU64::new((0.75f64).to_bits());
     static LMR_DIV: AtomicU64 = AtomicU64::new((2.25f64).to_bits());
@@ -162,6 +164,10 @@ pub mod params {
     pub fn falling_margin() -> i32 { FALLING_MARGIN.load(Ordering::Relaxed) }
     #[inline]
     pub fn hybrid_mat() -> i32 { HYBRID_MAT.load(Ordering::Relaxed) }
+    #[inline]
+    pub fn conthist_w1() -> i32 { CONTHIST_W1.load(Ordering::Relaxed) }
+    #[inline]
+    pub fn conthist_w2() -> i32 { CONTHIST_W2.load(Ordering::Relaxed) }
 
     #[inline]
     pub fn lmr_base() -> f64 { f64::from_bits(LMR_BASE.load(Ordering::Relaxed)) }
@@ -312,6 +318,14 @@ pub mod params {
                 let v = value.round() as i64;
                 HYBRID_MAT.store(v.clamp(0, 5000) as i32, Ordering::Relaxed);
             }
+            "conthist_w1" => {
+                let v = value.round() as i64;
+                CONTHIST_W1.store(v.clamp(0, 8) as i32, Ordering::Relaxed);
+            }
+            "conthist_w2" => {
+                let v = value.round() as i64;
+                CONTHIST_W2.store(v.clamp(0, 8) as i32, Ordering::Relaxed);
+            }
             "lmr_base" => {
                 LMR_BASE.store(value.clamp(0.0f64, 3.0f64).to_bits(), Ordering::Relaxed);
             }
@@ -363,6 +377,8 @@ pub mod params {
             "aspiration_grow_add" => Some(ASPIRATION_GROW_ADD.load(Ordering::Relaxed) as f64),
             "falling_margin" => Some(FALLING_MARGIN.load(Ordering::Relaxed) as f64),
             "hybrid_mat" => Some(HYBRID_MAT.load(Ordering::Relaxed) as f64),
+            "conthist_w1" => Some(CONTHIST_W1.load(Ordering::Relaxed) as f64),
+            "conthist_w2" => Some(CONTHIST_W2.load(Ordering::Relaxed) as f64),
             _ => None,
         }
     }
@@ -375,7 +391,7 @@ pub mod params {
             "see_capture_depth", "see_capture_margin", "singular_min_depth", "singular_depth_margin", "singular_margin", "singular_multi_margin",
             "lmr_base", "lmr_div", "lmr_pv", "lmr_improving", "lmr_check", "lmr_hist_div",
             "qs_futility", "aspiration_delta", "aspiration_max", "aspiration_grow", "aspiration_grow_add", "falling_margin",
-            "hybrid_mat",
+            "hybrid_mat", "conthist_w1", "conthist_w2",
         ]
     }
 }
@@ -611,6 +627,7 @@ pub struct Searcher {
     killers: [[Option<ChessMove>; 2]; MAX_PLY],
     history: Vec<i32>,
     counter: [[Option<ChessMove>; 64]; 6],
+    conthist: [Vec<i32>; 2],
     prev: [Option<(usize, usize)>; MAX_PLY + 2],
     evals: [i32; MAX_PLY + 2],
     bufs: Vec<MoveBuf>,
@@ -659,6 +676,7 @@ impl Searcher {
             killers: [[None; 2]; MAX_PLY],
             history: vec![0; 2 * 64 * 64],
             counter: [[None; 64]; 6],
+            conthist: [vec![0; 2 * 6 * 64 * 6 * 64], vec![0; 2 * 6 * 64 * 6 * 64]],
             prev: [None; MAX_PLY + 2],
             evals: [NO_EVAL; MAX_PLY + 2],
             bufs: (0..MAX_PLY + 2).map(|_| Vec::new()).collect(),
@@ -710,10 +728,14 @@ impl Searcher {
         self.tt.clear();
         self.history.iter_mut().for_each(|x| *x = 0);
         self.counter = [[None; 64]; 6];
+        self.conthist[0].iter_mut().for_each(|x| *x = 0);
+        self.conthist[1].iter_mut().for_each(|x| *x = 0);
         self.age = 0;
         for h in &mut self.helpers {
             h.history.iter_mut().for_each(|x| *x = 0);
             h.counter = [[None; 64]; 6];
+            h.conthist[0].iter_mut().for_each(|x| *x = 0);
+            h.conthist[1].iter_mut().for_each(|x| *x = 0);
             h.age = 0;
         }
     }
@@ -882,6 +904,11 @@ impl Searcher {
         c.to_index() * 4096 + m.get_source().to_index() * 64 + m.get_dest().to_index()
     }
 
+    #[inline]
+    fn conthist_idx(stm: Color, pc: usize, m: ChessMove, prev: (usize, usize)) -> usize {
+        (((stm.to_index() * 6 + pc) * 64 + m.get_dest().to_index()) * 6 + prev.0) * 64 + prev.1
+    }
+
     fn score_move(&self, p: &Pos, m: ChessMove, tt: Option<ChessMove>, ply: usize) -> i32 {
         if Some(m) == tt { return 2_000_000; }
         let b = &p.b;
@@ -901,7 +928,23 @@ impl Searcher {
                 if Some(m) == self.counter[pc][to] { return 700_000; }
             }
         }
-        self.history[Self::hidx(b.side_to_move(), m)]
+        let mut s = self.history[Self::hidx(b.side_to_move(), m)];
+        let (w1, w2) = (params::conthist_w1(), params::conthist_w2());
+        if (w1 != 0 || w2 != 0) && ply < MAX_PLY {
+            if let Some(pc) = b.piece_on(m.get_source()).map(|x| x.to_index()) {
+                if w1 != 0 {
+                    if let Some(pp) = self.prev[ply] {
+                        s += w1 * self.conthist[0][Self::conthist_idx(b.side_to_move(), pc, m, pp)];
+                    }
+                }
+                if w2 != 0 && ply >= 1 {
+                    if let Some(gp) = self.prev[ply - 1] {
+                        s += w2 * self.conthist[1][Self::conthist_idx(b.side_to_move(), pc, m, gp)];
+                    }
+                }
+            }
+        }
+        s
     }
 
     fn gen(&self, p: &Pos, caps_only: bool, tt: Option<ChessMove>, ply: usize, out: &mut MoveBuf) {
@@ -925,7 +968,7 @@ impl Searcher {
     fn bump(h: &mut i32, b: i32) { *h += b - *h * b.abs() / HIST_MAX; }
 
     /// Quiet move `m` caused a beta cutoff: update killers, counter move and history.
-    fn reward(&mut self, stm: Color, m: ChessMove, depth: i32, ply: usize, tried: &[ChessMove]) {
+    fn reward(&mut self, stm: Color, b: &Board, m: ChessMove, depth: i32, ply: usize, tried: &[ChessMove]) {
         let bonus = (160 * depth - 80).min(1600);
         if self.killers[ply][0] != Some(m) {
             self.killers[ply][1] = self.killers[ply][0];
@@ -937,6 +980,28 @@ impl Searcher {
         for &q in tried {
             let j = Self::hidx(stm, q);
             Self::bump(&mut self.history[j], -bonus);
+        }
+        if let Some(pc) = b.piece_on(m.get_source()).map(|x| x.to_index()) {
+            if let Some(pp) = self.prev[ply] {
+                Self::bump(&mut self.conthist[0][Self::conthist_idx(stm, pc, m, pp)], bonus);
+                for &q in tried {
+                    if let Some(pq) = b.piece_on(q.get_source()).map(|x| x.to_index()) {
+                        let j = Self::conthist_idx(stm, pq, q, pp);
+                        Self::bump(&mut self.conthist[0][j], -bonus);
+                    }
+                }
+            }
+            if ply >= 1 {
+                if let Some(gp) = self.prev[ply - 1] {
+                    Self::bump(&mut self.conthist[1][Self::conthist_idx(stm, pc, m, gp)], bonus);
+                    for &q in tried {
+                        if let Some(pq) = b.piece_on(q.get_source()).map(|x| x.to_index()) {
+                            let j = Self::conthist_idx(stm, pq, q, gp);
+                            Self::bump(&mut self.conthist[1][j], -bonus);
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -1211,7 +1276,7 @@ impl Searcher {
                 if s > alpha { alpha = s; }
             }
             if alpha >= beta {
-                if quiet { self.reward(stm, m, depth, ply, quiets.as_slice()); }
+                if quiet { self.reward(stm, &p.b, m, depth, ply, quiets.as_slice()); }
                 break;
             }
             if quiet { quiets.push(m); }
