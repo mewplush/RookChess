@@ -1122,6 +1122,13 @@ Conclusion: H384 tax is MEMORY TRAFFIC (FT row bytes), not
 instructions. Remaining speed levers: i8 FT weights (halve traffic),
 apply/undo accumulator in-place updates, dual-net I4. Stage20: E2
 curriculum iteration (E + Feb/Mar, E + deep_elite again).
+W5 VERDICT 2026-12-15_st37: from-scratch H384 (lr7e-4 x8ep, all SF
+game data) depth8 -115 / nodes30k -137 vs E, MAE 54.9 — scratch
+recipe at our compute lands ~halfway (train score 0.046 vs 0.035
+lineage). WIDTH PROGRAMME CLOSED at current scale: expansion all
+forms negative vs E, scratch insufficient, timed tax +18% needs
+i8-class traffic work on a net that must first beat E at fixed
+depth. Revisit only with programme-scale training or i8 inference.
 
 ORDER OF ATTACK (suggested)
 ---------------------------

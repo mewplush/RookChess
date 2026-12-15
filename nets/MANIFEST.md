@@ -78,6 +78,7 @@ the classical eval.
 | `camp_w3b_h384e3.bin` | `67F43FCA390E4CA5` | 17.21 MB | H384 from E, x3ep lr1e-4 on A3 pool + deep_elite@1.0. depth8 -31.4 / nodes30k -13.0 / 100ms -34.0 vs E; MAE 48.0 (E 43.1). Rejected — even corrected pool, expansion+finetune damages E more than new units gain at these doses. |
 | `camp_w3c_frozen.bin` | `EBC9F144060985ED` | 17.21 MB | H384 from E, old units FROZEN (snapshot+restore verified), head free, x3ep A3+deep_elite. depth8 -13.0 / nodes30k -7.8 / 100ms -45.6 vs E; MAE 46.9. Rejected — free shared head drift is the damage channel (W3d pure-freeze queued stage36). |
 | `camp_w3d_frozenhead.bin` | `8A337A7E49260836` | 17.21 MB | H384 from E, PURE freeze (old units + entire head frozen, verified exact), x3ep A3+deep_elite. depth8 -3.5 / nodes30k -8.7 / 100ms -52.5@280 vs E; MAE 46.0. Rejected — expansion path to width closed in all forms; from-scratch test queued stage37. |
+| `camp_w5_scratch384.bin` | `46EBE9177BEF5064` | 17.21 MB | H384 FROM SCRATCH, lr7e-4 x8ep on A3+both deeps. depth8 -115 / nodes30k -137 vs E; MAE 54.9. Rejected — scratch recipe at our compute scale lands ~halfway (base+80 est). Width programme CLOSED pending speed breakthrough or programme-scale training. |
 | `mix_stack_puz_lr4.bin` | `9FB5758E8C69483B` | 11.71 MB | Stacked recipe + puzzles_sf.tsv@0.3 (295k lichess puzzles labelled SF16@20k nodes), lr 1e-4. **0.0 Elo vs RKNUE8 @20ms @400**, CI [-23.0,+23.0]. Puzzles add nothing. |
 | `mix_3src_t80x3_lr4.bin` | `AC74AD3DBF1DEC64` | 11.71 MB | Stacked recipe with test80 24.0M rows (vs 8.0M), lr 1e-4. **-19.1 Elo vs stacked candidate @20ms @400**, CI [-43.8,+5.4]. More test80 rows hurt. |
 
@@ -173,6 +174,8 @@ the classical eval.
 | `camp_w3d_frozenhead` vs `camp_t9b_endpoint` | depth 8 fixed | 400 | **-3.5 Elo**, CI [-25.8,+18.9]; pure-freeze rejected. |
 | `camp_w3d_frozenhead` vs `camp_t9b_endpoint` | nodes 30000 fixed | 400 | **-8.7 Elo**, CI [-31.6,+14.1]; pure-freeze rejected. |
 | `camp_w3d_frozenhead` vs `camp_t9b_endpoint` | 100 ms | 280 | **-52.5 Elo**, CI [-79.9,-25.8]; H0 early stop. |
+| `camp_w5_scratch384` vs `camp_t9b_endpoint` | depth 8 fixed | 400 | **-115.2 Elo**, CI [-155.8,-77.5]; scratch insufficient. |
+| `camp_w5_scratch384` vs `camp_t9b_endpoint` | nodes 30000 fixed | 400 | **-137.0 Elo**, CI [-180.5,-97.2]; scratch insufficient. |
 | `camp_b8_h384` vs `camp_t9b_endpoint` | depth 8 fixed | 400 | **-17.4 Elo**, CI [-39.8,+4.9]; B8 depth edge was vs old champ only. |
 | `camp_b8_h384` vs `camp_t9b_endpoint` | nodes 30000 fixed | 400 | **+3.5 Elo**, CI [-20.0,+27.0]; inconclusive. |
 | `camp_b8_h384` (old exe) vs `camp_t9b_endpoint` | 100 ms | 320 | **-42.6 Elo**, CI [-66.9,-18.6]; H0 early stop. |
