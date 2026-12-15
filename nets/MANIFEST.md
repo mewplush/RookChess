@@ -70,6 +70,7 @@ the classical eval.
 | `camp_e3_deep2.bin` | `E5458B56EE7AB4CA` | 11.71 MB | E3: RKNUE9 finetune deep_elite2 (Aug2018) lr1e-4 x2ep. **-0.0 @20ms @400** vs RKNUE9 (102-196-102 exact symmetry). Inert — E recipe saturates after one deep_elite round. |
 | `camp_e2_scale110.bin` | `4CEA64B8FBC004B3` | 11.71 MB | E output scaled x1.1 (measured slope ratio 1.099). **-9.6 @20ms @400** vs E. Rejected (margin disruption). |
 | `camp_e2_scale090.bin` | `F84A3EA6242C067A` | 11.71 MB | E output scaled x0.9 (opposite direction). **-2.6 @20ms @400** vs E. Rejected — scale optimum is at 1.0 (D24 closed). |
+| `camp_k4_clip1000.bin` | `D8514D9BB5A7725B` | 11.71 MB | K4 clip1000 full E-pipeline (base+stack -> deep_elite, --clip-cp 1000 both stages). **-3.5 @20ms @400** vs E. Null. |
 | `camp_e4_bothdeep.bin` | `D0EA2CF8D43DC98B` | 11.71 MB | E4: RKNUE8 init + deep_elite+deep_elite2 combined lr1e-4 x2ep. **-13.0 @20ms @400** vs E. Rejected (combined-dose from RKNUE8 underperforms sequential E). |
 | `camp_e2_deep2.bin` | `E8D980FB3274ED02` | 11.71 MB | E2b: E finetune deep_elite again lr5e-5 x1ep. +3.5 @20ms @400 vs E — inert. E recipe saturated at this data/dose. |
 | `camp_w3_h384e6.bin` | `D5A828650231BC6E` | 17.21 MB | H384 from E (warm-expanded, bench-exact), x6ep lr1e-4 on A3 pool WITHOUT deep_elite. depth8 -15.6 / nodes30k -20.0 / 100ms -41.9 vs E; MAE 51.0 (E 43.4). Rejected — wash-out confound (pool erased E specialization). W3b (deep_elite in pool) queued stage17. |
@@ -149,6 +150,8 @@ the classical eval.
 | `camp_e3_deep2` vs `camp_t9b_endpoint` | 20 ms | 400 | **-0.0 Elo**, CI [-24.4,+24.4]; exact tie/inert. |
 | `camp_e2_scale110` vs `camp_t9b_endpoint` | 20 ms | 400 | **-9.6 Elo**, CI [-33.0,+13.8]; rejected. |
 | `camp_e2_scale090` vs `camp_t9b_endpoint` | 20 ms | 400 | **-2.6 Elo**, CI [-27.2,+21.9]; rejected (scale optimum at 1.0). |
+| `camp_k4_clip1000` vs `camp_t9b_endpoint` | 20 ms | 400 | **-3.5 Elo**, CI [-26.6,+19.6]; clip1000 null. |
+| `camp_k3_caphist` (E net, w=1) vs control exe | 20 ms | 400 | **-5.2 Elo**, CI [-31.1,+20.6]; caphist null (exe-only). |
 | `camp_k4_clip1000` vs `camp_t9b_endpoint` | 20 ms | 400 | **-3.5 Elo**, CI [-26.6,+19.6]; clip1000 null. |
 | `camp_k4_dropcp2000` (=E net) vs `camp_t9b_endpoint` | 20 ms | 400 | **+39.3 Elo** CI [+15.9,+63.0] — ARTIFACT: identical nets (filter no-op on corpora), exe A/B anomaly under replication stage30. |
 | `camp_e4_bothdeep` vs `camp_t9b_endpoint` | 20 ms | 400 | **-13.0 Elo**, CI [-37.2,+11.0]; rejected. |
