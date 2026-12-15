@@ -149,6 +149,8 @@ the classical eval.
 | `camp_e3_deep2` vs `camp_t9b_endpoint` | 20 ms | 400 | **-0.0 Elo**, CI [-24.4,+24.4]; exact tie/inert. |
 | `camp_e2_scale110` vs `camp_t9b_endpoint` | 20 ms | 400 | **-9.6 Elo**, CI [-33.0,+13.8]; rejected. |
 | `camp_e2_scale090` vs `camp_t9b_endpoint` | 20 ms | 400 | **-2.6 Elo**, CI [-27.2,+21.9]; rejected (scale optimum at 1.0). |
+| `camp_k4_clip1000` vs `camp_t9b_endpoint` | 20 ms | 400 | **-3.5 Elo**, CI [-26.6,+19.6]; clip1000 null. |
+| `camp_k4_dropcp2000` (=E net) vs `camp_t9b_endpoint` | 20 ms | 400 | **+39.3 Elo** CI [+15.9,+63.0] — ARTIFACT: identical nets (filter no-op on corpora), exe A/B anomaly under replication stage30. |
 | `camp_e4_bothdeep` vs `camp_t9b_endpoint` | 20 ms | 400 | **-13.0 Elo**, CI [-37.2,+11.0]; rejected. |
 | `camp_e2_deep2` vs `camp_t9b_endpoint` | 20 ms | 400 | **+3.5 Elo**, CI [-20.5,+27.5]; inert. |
 | `camp_w3_h384e6` vs `camp_t9b_endpoint` | depth 8 fixed | 400 | **-15.6 Elo**, CI [-40.2,+8.8]; wash-out recipe. |

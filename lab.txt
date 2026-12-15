@@ -871,6 +871,13 @@ K3. SEARCH-FEATURE AUDIT + ONE-AT-A-TIME ADDITIONS
     Addition candidates in order: countermove history (cheapest),
     continuation history 1-ply, capture history — each behind Params
     flag, SPRT400 screen then 100ms confirm. Queued after stage21.
+    K4 RESULT 2026-12-15_st29: clip1000 -3.5@400 (real, null).
+    drop-check and drop-cp2000 are NO-OPS on existing corpora (0 rows
+    in-check or |cp|>2000 in deep_elite/lich2018 samples — labeller
+    already skips both at extraction) => nets bit-identical to E;
+    the dropcp +39.3@400 identical-net anomaly is under replication
+    (stage30: fresh seed + interleaved bench). K4a/K4c dead by data
+    construction; flags remain in trainer (default off) harmless.
     CONTHIST RESULT 2026-12-15_st24: w1=w2=1 ordering-only -16.5
     @400 (CI -41..+8) vs identical-exe control — parked (default off).
     Countermove history was ALREADY implemented (table+prev+700k
