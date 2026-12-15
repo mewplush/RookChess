@@ -871,6 +871,11 @@ K3. SEARCH-FEATURE AUDIT + ONE-AT-A-TIME ADDITIONS
     Addition candidates in order: countermove history (cheapest),
     continuation history 1-ply, capture history — each behind Params
     flag, SPRT400 screen then 100ms confirm. Queued after stage21.
+    CONTHIST RESULT 2026-12-15_st24: w1=w2=1 ordering-only -16.5
+    @400 (CI -41..+8) vs identical-exe control — parked (default off).
+    Countermove history was ALREADY implemented (table+prev+700k
+    bonus); audit grep initially missed it ("counter" not
+    "countermove"). Remaining K3 candidates: capture history.
     K6 (calibration) interim 2026-12-15: on 35k held-out Feb human
     positions, engine cp scale = 0.75x lichess SF cp (x75 328 vs 434cp);
     per-bucket variation tracks human outcome noise (endgame sharp).
