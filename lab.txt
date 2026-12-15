@@ -958,6 +958,9 @@ K8. RE-JUDGE NOISE-LEVEL NETS ON A TC LADDER
     but +10 @100ms is a bot-relevant gain (bot plays blitz clocks).
     Stop rule: if all three are within +-8 @100ms at 1000 games, close
     the recipe-dial line for H256 permanently.
+    K8 RESULT 2026-12-15_st38: c13 -14.8 / c12 -21.7 / g1a -6.1 @100ms
+    vs RKNUE9 — all negative. Recipe-dial line CLOSED (near-misses
+    were 20ms noise vs old champ; no TC-transfer gains).
 
 K9. HALFMOVE-CLOCK / REPETITION AWARENESS CHECK (eval-side, no retrain)
     Why: net has no rule50 input; I9 covers the taper only. Separate

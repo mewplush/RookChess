@@ -178,6 +178,9 @@ the classical eval.
 | `camp_w5_scratch384` vs `camp_t9b_endpoint` | nodes 30000 fixed | 400 | **-137.0 Elo**, CI [-180.5,-97.2]; scratch insufficient. |
 | `camp_b8_h384` vs `camp_t9b_endpoint` | depth 8 fixed | 400 | **-17.4 Elo**, CI [-39.8,+4.9]; B8 depth edge was vs old champ only. |
 | `camp_b8_h384` vs `camp_t9b_endpoint` | nodes 30000 fixed | 400 | **+3.5 Elo**, CI [-20.0,+27.0]; inconclusive. |
+| `camp_c13_lambda08` vs `camp_t9b_endpoint` | 100 ms | 400 | **-14.8 Elo**, CI [-36.0,+6.4]; K8 ladder. |
+| `camp_c12_lambda095` vs `camp_t9b_endpoint` | 100 ms | 400 | **-21.7 Elo**, CI [-43.6,-0.1]; K8 ladder. |
+| `camp_g1a_phase2` vs `camp_t9b_endpoint` | 100 ms | 400 | **-6.1 Elo**, CI [-28.7,+16.4]; K8 ladder. |
 | `camp_b8_h384` (old exe) vs `camp_t9b_endpoint` | 100 ms | 320 | **-42.6 Elo**, CI [-66.9,-18.6]; H0 early stop. |
 | `camp_b8_fast` (AVX2 exe, same net) vs `camp_t9b_endpoint` | 100 ms | 280 | **-50.0 Elo**, CI [-76.6,-23.9]; H0 early stop. AVX2 = +2% speed only. |
 | `mix_stack_puz_lr4` vs `RKNUE8` | 20 ms | 400 | **0.0 Elo**, CI [-23.0,+23.0]; no decision. |
