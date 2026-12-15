@@ -1011,6 +1011,36 @@ Decision rule: width ships only if a W-net passes the normal gate
 (H1 or CI excl 0) at >=100ms timed in our engine. Fixed-depth wins
 alone justify speed work (W1/I4), never promotion.
 
+W-RESEARCH NOTES (added 2026-12-15, sleep session):
+Tradeoff model: Elo_timed(H,TC) ~= Elo_fixeddepth(H) - tax(H,TC), tax from
+nodes/sec deficit + iteration abortion at movetime caps.
+Data so far:
+- B8 (from old champ, x2ep): depth8 +19.1, depth10 +10.4, timed -41.9@20ms,
+  -24.4@100ms. W3 (from E, x6ep A3 pool WITHOUT deep_elite): depth8 -15.6,
+  nodes30k -20.0, 100ms interim -34.9@240 — WASH-OUT confound: 6 epochs on
+  generic pool erased E's deep_elite specialization. W3b must include
+  deep_elite in the pool (queued after stage13/16 review).
+- NPS probe v1 (stage13, possibly contaminated): champ H256 622k, E H256
+  354k, B8 H384 412k, B7 H512 447k @depth10 — same-H spread 1.75x is
+  implausible; rerun interleaved (stage16, tools/width_probe.py).
+- Bench depth8 NPS: H256 277k, H384 277k, H512 224k.
+AUDIT (nnue.rs/search.rs, 2026-12-15):
+- update_avx2 is a STUB: calls scalar update_impl under target_feature(AVX2)
+  (auto-vectorization dependent). add_feat = H-length i16 add/sub loop per
+  feature edit (~2-6 edits x2 perspectives per make). accum_l1/cp_white have
+  real AVX2 (madd_epi16). Whether add_feat auto-vectorizes = check disasm.
+- Accumulator stack by ply: update() returns Acc by value (~1.5KB copy/node
+  at H384) + `let cur = acc[ply]` another copy. L1-hot, minor vs FT traffic.
+- FT row traffic: H384 row = 768B, ~4-12 rows/node from a 17.2MB matrix
+  (>> 4MB L3) => RAM latency/bandwidth-bound suspect #1. King-move refresh
+  = full gather (~30 feats x H) spikes.
+Speed-recovery candidates ranked (W1): (1) explicit AVX2 add_feat if
+auto-vec is absent; (2) in-place apply/undo accumulator updates (kill
+per-node Acc copies); (3) i8 FT weights (halve traffic; trainer export
+change + accuracy check); (4) dual-net I4 (H256 shallow/fast + H384 deep).
+Stage16 (queued): interleaved NPS rounds + bench-by-depth + static-eval
+timing (tools/width_probe.py) -> % speed-to-recover per H + cost split.
+
 ORDER OF ATTACK (suggested)
 ---------------------------
 0. G2 + G3 (loss renorm diff, quantization gap) — cheap, may unlock all.
