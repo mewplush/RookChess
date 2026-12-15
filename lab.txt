@@ -861,6 +861,20 @@ K3. SEARCH-FEATURE AUDIT + ONE-AT-A-TIME ADDITIONS
     Bench signature will change by design; record nodes + NPS (E31).
     Not D27 (ProbCut / correction history stay there); this is the
     rest of the CPW-standard list.
+    AUDIT RESULT 2026-12-15 (sleep session): PRESENT in search.rs:
+    razoring, reverse futility (RFP), null-move pruning, IIR, LMP
+    (+improving), futility pruning, SEE pruning (quiet+capture),
+    singular extensions, LMR (history-adjusted + PV/improving/check
+    bonuses), qsearch futility, aspiration windows. MISSING (no code):
+    countermove history, continuation history (1/2-ply), capture
+    history. ProbCut + correction history = D27 separately.
+    Addition candidates in order: countermove history (cheapest),
+    continuation history 1-ply, capture history — each behind Params
+    flag, SPRT400 screen then 100ms confirm. Queued after stage21.
+    K6 (calibration) interim 2026-12-15: on 35k held-out Feb human
+    positions, engine cp scale = 0.75x lichess SF cp (x75 328 vs 434cp);
+    per-bucket variation tracks human outcome noise (endgame sharp).
+    Actionable fit needs ENGINE self-play results -> stage21 (K6b).
 
 K4. LABEL HYGIENE AT TRAIN TIME (tests H4 without new data)
     Why: H4 (label artifacts) is untested; sharp/saturated cp may be
