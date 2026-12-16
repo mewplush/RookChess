@@ -65,6 +65,7 @@ the classical eval.
 | `camp_t9b_w50.bin` | `67FA364195F91697` | 11.71 MB | Interp midpoint alpha<->E (w0.5). **+10.4 @20ms @400**. MAE path 49.0/48.5/45.2/43.2/43.2 (w0/.25/.5/.75/1) monotone with Elo rising — no dip on game-position SF path. |
 | `camp_soup4.bin` | `7A8AAA9B3886F9C3` | 11.71 MB | K1 uniform soup champion+seed42+c15+c19. **+3.3 @20ms @2000** CI [-7.8,+14.4] (first 1000: +9.0; extension segment -2.4). MAE 48.9 = champion. Soup effect faded — likely ~0-3 true. |
 | `camp_e2_febmar.bin` | `4ABCF1B3162FC392` | 11.71 MB | E2a: E finetune Feb+Mar lichess-eval game positions lr1e-4 x1ep. +0.9 @20ms @400 vs E — inert. |
+| `camp_g1b_rev.bin` | `32C9E24E0570006A` | 11.71 MB | G1b reverse curriculum: Jan+chessmont (lr1e-4 x2) -> test80 (lr5e-5 x1). **+9.6 @20ms @400** vs E (CI -15.6..+34.8). Extension to 1040 running stage43. |
 | `camp_e2_scaled.bin` | `C35369C3E27F0C63` | 11.71 MB | K6b per-bucket output rescale (stage21) — DESIGN BUG: fitted slope vs Elo-logit reference (wrong class) shrank output x0.079. **-214.8 @20ms @160** H0-stop. Discarded; corrected slope-ratio version = camp_e2_scaled2 (stage22). |
 | `camp_e2_scaled2.bin` | `05B7EBAF2CE9D616` | 11.71 MB | K6c slope-ratio rescale (engine vs SF slopes on identical self-play positions; overall ratio 1.099). **-52.5 @20ms @360** H0-stop vs E. REJECTED — per-bucket factors noise-dominated (bucket0 degenerate clamp x0.5, opening buckets x1.5-1.9) + margin disruption. K6 closed: engine cp scale already sane. |
 | `camp_e3_deep2.bin` | `E5458B56EE7AB4CA` | 11.71 MB | E3: RKNUE9 finetune deep_elite2 (Aug2018) lr1e-4 x2ep. **-0.0 @20ms @400** vs RKNUE9 (102-196-102 exact symmetry). Inert — E recipe saturates after one deep_elite round. |
@@ -149,6 +150,7 @@ the classical eval.
 | `camp_t9b_w50` vs `RKNUE8` | 20 ms | 400 | **+10.4 Elo**, CI [-14.2,+35.2]; interp midpoint. |
 | `camp_soup4` vs `RKNUE8` | 20 ms | 2000 | **+3.3 Elo**, CI [-7.8,+14.4]; no decision (first 1000: +9.0). |
 | `camp_e2_febmar` vs `camp_t9b_endpoint` | 20 ms | 400 | **+0.9 Elo**, CI [-23.4,+25.2]; inert. |
+| `camp_g1b_rev` vs `camp_t9b_endpoint` | 20 ms | 400 | **+9.6 Elo**, CI [-15.6,+34.8]; extension running. |
 | `camp_e2_scaled` vs `camp_t9b_endpoint` | 20 ms | 160 | **-214.8 Elo**, CI [-265,-171]; H0 early stop (design bug, see discoveries). |
 | `camp_e2_scaled2` vs `camp_t9b_endpoint` | 20 ms | 360 | **-52.5 Elo**, CI [-78.1,-27.5]; H0 early stop. K6 closed. |
 | `camp_e3_deep2` vs `camp_t9b_endpoint` | 20 ms | 400 | **-0.0 Elo**, CI [-24.4,+24.4]; exact tie/inert. |

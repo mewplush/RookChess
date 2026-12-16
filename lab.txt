@@ -560,7 +560,7 @@ G1. DATASET DOCTRINE (nnue-pytorch wiki: Training-datasets)
       fine-tune on Jan+chessmont at lr 5e-5 x1ep; SPRT vs champion.
       [✓ G1a DONE 2026-12-13: +6.9 @400 (CI -17..+31) - sub-threshold, camp_g1a_phase2.]
     - G1b EXPERIMENT: reverse order (human games first, test80 second).
-      [not executed yet]
+      [✓ DONE 2026-12-16: +9.6 @400 vs RKNUE9 (CI -15.6..+34.8) — positive; extension + deep-finisher queued stage43.]
 
 G2. LOSS DIFF vs nnue-pytorch — CLOSED 2026-12-13 (no diff)
     [✓ DONE 2026-12-13: CLOSED - loss constants match nnue-pytorch exactly, no renorm diff.]
