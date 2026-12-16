@@ -783,6 +783,9 @@ I9. RULE50 EVAL TAPER (SF evaluate() wrapper trick)
     (drawishness the net can't see from features alone — our net gets
     no halfmove input either). Check eval.rs finish(): if no taper,
     add one behind a Params knob, SPRT400. Search-side only, cheap.
+    [✓ DONE 2026-12-16: taper already existed in finish() (div189,
+    stronger than SF16's 214). rule50_div knob added; 214 tested
+    -4.3 @400 null — keep 189.]
 
 I10. LTC SPOT-CHECK OF HISTORY (methodology calibration)
     Why: SF merges nets on LTC wins. We have never measured our own
