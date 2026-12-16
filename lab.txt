@@ -501,6 +501,9 @@ F35. SAME POSITIONS, SF16 RELABEL (the A5 distillation, nodchip-sourced)
     nodes (puzzle-labelling pipeline), result from gensfen game_result.
     Stack @1.0 as F34 but with SF labels. Direct A/B vs F34 isolates
     label quality on identical positions.
+    SMOKE 2026-12-16_st41: 30k sample SF13 labels — depth8 labels are
+    FAR from SF13 (MAE 545cp, sign 94.3%, corr 0.945); throughput
+    66/s => full 3M ~12.6h. Viable long-pole; decision after G1b.
 
 F36. PORT GENSFEN INTO ROOKCHESS (code experiment, bigger)
     Add a batch self-play generator to our engine: internal search loop
