@@ -91,6 +91,7 @@ pub mod params {
     static CONTHIST_W1: AtomicI32 = AtomicI32::new(0);
     static CONTHIST_W2: AtomicI32 = AtomicI32::new(0);
     static CAPHIST_W: AtomicI32 = AtomicI32::new(0);
+    static RULE50_DIV: AtomicI32 = AtomicI32::new(189);
 
     static LMR_BASE: AtomicU64 = AtomicU64::new((0.75f64).to_bits());
     static LMR_DIV: AtomicU64 = AtomicU64::new((2.25f64).to_bits());
@@ -171,6 +172,8 @@ pub mod params {
     pub fn conthist_w2() -> i32 { CONTHIST_W2.load(Ordering::Relaxed) }
     #[inline]
     pub fn caphist_w() -> i32 { CAPHIST_W.load(Ordering::Relaxed) }
+    #[inline]
+    pub fn rule50_div() -> i32 { RULE50_DIV.load(Ordering::Relaxed) }
 
     #[inline]
     pub fn lmr_base() -> f64 { f64::from_bits(LMR_BASE.load(Ordering::Relaxed)) }
@@ -333,6 +336,10 @@ pub mod params {
                 let v = value.round() as i64;
                 CAPHIST_W.store(v.clamp(0, 8) as i32, Ordering::Relaxed);
             }
+            "rule50_div" => {
+                let v = value.round() as i64;
+                RULE50_DIV.store(v.clamp(50, 100000) as i32, Ordering::Relaxed);
+            }
             "lmr_base" => {
                 LMR_BASE.store(value.clamp(0.0f64, 3.0f64).to_bits(), Ordering::Relaxed);
             }
@@ -387,6 +394,7 @@ pub mod params {
             "conthist_w1" => Some(CONTHIST_W1.load(Ordering::Relaxed) as f64),
             "conthist_w2" => Some(CONTHIST_W2.load(Ordering::Relaxed) as f64),
             "caphist_w" => Some(CAPHIST_W.load(Ordering::Relaxed) as f64),
+            "rule50_div" => Some(RULE50_DIV.load(Ordering::Relaxed) as f64),
             _ => None,
         }
     }
@@ -399,7 +407,7 @@ pub mod params {
             "see_capture_depth", "see_capture_margin", "singular_min_depth", "singular_depth_margin", "singular_margin", "singular_multi_margin",
             "lmr_base", "lmr_div", "lmr_pv", "lmr_improving", "lmr_check", "lmr_hist_div",
             "qs_futility", "aspiration_delta", "aspiration_max", "aspiration_grow", "aspiration_grow_add", "falling_margin",
-            "hybrid_mat", "conthist_w1", "conthist_w2", "caphist_w",
+            "hybrid_mat", "conthist_w1", "conthist_w2", "caphist_w", "rule50_div",
         ]
     }
 }

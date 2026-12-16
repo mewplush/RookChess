@@ -227,8 +227,9 @@ pub fn hce(b: &Board) -> i32 {
 /// The classical eval's +10 tempo is applied by the caller, not here: a net
 /// trained on search scores already prices the side to move.
 pub fn finish(b: &Board, core: i32, hm: u32) -> i32 {
+    let div = crate::search::params::rule50_div().max(1) as i64;
     let mut raw = core as i64;
-    raw -= raw * (hm.min(150) as i64) / 189;
+    raw -= raw * (hm.min(150) as i64) / div;
     let raw = raw as i32;
     if b.side_to_move() == Color::White { raw } else { -raw }
 }
