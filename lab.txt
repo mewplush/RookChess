@@ -369,6 +369,12 @@ D24. Eval-scale multiplier x1.1 / x0.9 (eval.rs finish() scale; interacts
 D25. Time-management SPSA: first refactor TM constants (soft/hard
     allocation) into the Params knob block, then SPSA at 100ms movetime
     AND clock play (rookmatch2 --ms/--inc at 3+1, 5+2 — the bot's TCs).
+    [2026-12-17 FINDING (bot game 16eYe5zo): flagged 600+0 at move 186 with
+     opponent on 0.74s, eval fine (0 SF blunders). soft=avail/30+0.75*inc
+     capped at 30% decays exponentially with inc=0; per-move latency ~0.25s
+     drains the last ~2s. Fix candidates: no-increment reserve (hold a floor
+     while inc=0), latency-aware minimum, or bot config min_increment=1.
+     Test via rookmatch2 clock play 10+0.]
 D26. SPSA at 100ms (our two SPSA passes were @20ms; blitz optimum may
     differ — quick pass = 12x240 as before).
 D27. ProbCut or Correction History (real code features, CPW-standard,
