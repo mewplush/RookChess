@@ -82,7 +82,9 @@ fn parse_go(t: &[&str], white: bool, overhead: u64) -> (i32, Option<Duration>, O
                 // Reserve the per-move lag once from the clock, then split what is left.
                 // (Subtracting it from each move's slice made the search ~1 ms at low time.)
                 let avail = tm.saturating_sub(overhead);
-                let moves = mtg.unwrap_or(30).max(1);
+                // Sudden death (inc==0) uses Stockfish's default mtg=50: the
+                // 30-move default drained 600+0 games before move 190.
+                let moves = mtg.unwrap_or(if inc == 0 { 50 } else { 30 }).max(1);
                 let soft = (avail / moves + inc * 3 / 4).min(avail * 3 / 10).max(1);
                 let hard = (soft * 3).min(avail * 35 / 100).max(soft);
                 (Some(soft), Some(hard))
