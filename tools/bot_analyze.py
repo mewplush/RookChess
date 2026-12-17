@@ -234,11 +234,14 @@ def main():
                     board.push(mv)
             all_rows.extend(rows)
             if rows:
-                divs = [r["div"] for r in rows]
-                bl = [r for r in rows if r["sf_drop"] >= 150]
+                # same contested filter as bot_report (decisive |eval|>=1000 excluded)
+                cr = [r for r in rows if abs(r["rc_before"]) < 1000 and abs(r["sf_before"]) < 1000]
+                divs = [r["div"] for r in cr]
+                bl = [r for r in cr if r["sf_drop"] >= 150]
                 missed = [r for r in bl if r["missed"]]
                 print(f"  [{gi}/{len(losses)}] {g['id']} {g.get('speed', '?')} {color} "
-                      f"moves={len(rows)} mean_div={statistics.mean(divs):+.0f} "
+                      f"moves={len(rows)} contested={len(cr)} "
+                      f"mean_div={statistics.mean(divs) if divs else 0:+.0f} "
                       f"blunders={len(bl)} missed={len(missed)}", flush=True)
     finally:
         rc.quit()
