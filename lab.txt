@@ -375,6 +375,11 @@ D25. Time-management SPSA: first refactor TM constants (soft/hard
      drains the last ~2s. Fix candidates: no-increment reserve (hold a floor
      while inc=0), latency-aware minimum, or bot config min_increment=1.
      Test via rookmatch2 clock play 10+0.]
+    D25a (targeted, queued 2026-12-17): when inc==0 use divisor 50 (SF
+     default mtg) instead of 30; increment games unchanged; movetime path
+     unchanged (net SPRTs unaffected). Test: rookmatch2 --ms 180000 --inc 0
+     old vs new, 40 games screen (flags + score), then --ms 600000 few games;
+     accept if no new flags and score >= 50%.
 D26. SPSA at 100ms (our two SPSA passes were @20ms; blitz optimum may
     differ — quick pass = 12x240 as before).
 D27. ProbCut or Correction History (real code features, CPW-standard,
