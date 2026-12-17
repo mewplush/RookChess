@@ -209,47 +209,59 @@ def material(board):
     return s
 
 
-def play_game(eng_a, eng_b, start_fen, go_cmd, timeout, ply_cap, pgn=False):
+def play_game(eng_a, eng_b, start_fen, go_cmd, timeout, ply_cap, clock_ms=None, inc_ms=0, pgn=False):
     board = chess.Board(start_fen)
     moves = []
     engines = {chess.WHITE: eng_a, chess.BLACK: eng_b}
     sans = []
+    # Real clock play: decrement elapsed time per move, add increment, flag at <0.
+    clocks = {chess.WHITE: clock_ms, chess.BLACK: clock_ms} if clock_ms else None
     while len(moves) < ply_cap:
         if board.is_game_over(claim_draw=True):
             break
         e = engines[board.turn]
+        if clocks is not None:
+            go_cmd = (f"go wtime {max(clocks[chess.WHITE], 0)} btime {max(clocks[chess.BLACK], 0)} "
+                      f"winc {inc_ms} binc {inc_ms}")
+            timeout = max(clocks[board.turn], 1) / 1000.0 + 10.0
+        t0 = time.time()
         try:
             mv = e.bestmove(start_fen, moves, go_cmd, timeout=timeout)
         except EngineError as exc:
-            return ("black" if board.turn == chess.WHITE else "white"), f"engine error: {exc}", len(moves)
+            return ("black" if board.turn == chess.WHITE else "white"), f"engine error: {exc}", len(moves), clocks
+        if clocks is not None:
+            spent = int((time.time() - t0) * 1000.0)
+            clocks[board.turn] += inc_ms - spent
+            if clocks[board.turn] < 0:
+                return ("black" if board.turn == chess.WHITE else "white"), "flag", len(moves), clocks
         if mv is None:
-            return ("black" if board.turn == chess.WHITE else "white"), "no move", len(moves)
+            return ("black" if board.turn == chess.WHITE else "white"), "no move", len(moves), clocks
         if mv not in board.legal_moves:
-            return ("black" if board.turn == chess.WHITE else "white"), f"illegal {mv}", len(moves)
+            return ("black" if board.turn == chess.WHITE else "white"), f"illegal {mv}", len(moves), clocks
         sans.append(board.san(mv))
         moves.append(mv.uci())
         board.push(mv)
     if board.is_checkmate():
-        return ("white" if board.turn == chess.BLACK else "black"), "mate", len(moves)
+        return ("white" if board.turn == chess.BLACK else "black"), "mate", len(moves), clocks
     if board.is_game_over(claim_draw=True):
-        return "draw", board.result(claim_draw=True), len(moves)
+        return "draw", board.result(claim_draw=True), len(moves), clocks
     # Adjudicate only clearly decided positions after a long game.
     score = material(board)
     if len(moves) >= 160 and abs(score) >= 6:
-        return ("white" if score > 0 else "black"), "material", len(moves)
-    return "draw", "ply cap", len(moves)
+        return ("white" if score > 0 else "black"), "material", len(moves), clocks
+    return "draw", "ply cap", len(moves), clocks
 
 
 def worker(task):
-    a_path, b_path, a_cwd, b_cwd, fen, go_cmd, timeout, ply_cap, a_opts, b_opts = task
+    a_path, b_path, a_cwd, b_cwd, fen, go_cmd, timeout, ply_cap, a_opts, b_opts, clock_ms, inc_ms = task
     ea = eb = None
     try:
         ea = Engine(a_path, a_cwd, a_opts)
         eb = Engine(b_path, b_cwd, b_opts)
-        res, why, plies = play_game(ea, eb, fen, go_cmd, timeout, ply_cap)
-        return res, why, plies
+        res, why, plies, clocks = play_game(ea, eb, fen, go_cmd, timeout, ply_cap, clock_ms, inc_ms)
+        return res, why, plies, clocks
     except Exception as e:
-        return "draw", f"error: {type(e).__name__}: {e}", 0
+        return "draw", f"error: {type(e).__name__}: {e}", 0, None
     finally:
         for e in (ea, eb):
             if e:
@@ -333,10 +345,11 @@ def main():
         else:
             go = f"go wtime {args.ms} btime {args.ms} winc {args.inc} binc {args.inc}"
             timeout = max(args.ms, 1) / 1000.0 + 10.0
+        clock_ms = None if (args.depth or args.nodes or args.movetime) else args.ms
         if a_white:
-            tasks.append((args.a, args.b, args.cwd_a, args.cwd_b, b.fen(), go, timeout, args.ply_cap, a_opts, b_opts))
+            tasks.append((args.a, args.b, args.cwd_a, args.cwd_b, b.fen(), go, timeout, args.ply_cap, a_opts, b_opts, clock_ms, args.inc))
         else:
-            tasks.append((args.b, args.a, args.cwd_b, args.cwd_a, b.fen(), go, timeout, args.ply_cap, b_opts, a_opts))
+            tasks.append((args.b, args.a, args.cwd_b, args.cwd_a, b.fen(), go, timeout, args.ply_cap, b_opts, a_opts, clock_ms, args.inc))
 
     t0 = time.time()
     results = [None] * len(tasks)
@@ -354,7 +367,7 @@ def main():
     plies = 0
     reasons = {}
     games_log = []
-    for i, (res, why, np) in enumerate(results):
+    for i, (res, why, np, clocks) in enumerate(results):
         a_white = (i % 2 == 0)
         plies += np
         reasons[why] = reasons.get(why, 0) + 1
@@ -371,7 +384,7 @@ def main():
             "seed": args.seed, "game": i, "pair": i // 2,
             "opening": (i // 2) % len(boards), "a_white": a_white,
             "white_result": ("1-0" if res == "white" else "0-1" if res == "black" else "1/2"),
-            "plies": np, "why": why,
+            "plies": np, "why": why, "clocks": clocks,
         })
         if args.verbose:
             print(f"{i+1:3d} {tag} {why} ({np} plies)")
@@ -390,7 +403,7 @@ def main():
     print(f"W-D-L {w}-{d}-{l}  score {score*100:.1f}%  Elo {e:+.1f}  LOS {los(score, n)*100:.1f}%  avg {plies/max(1,n):.0f} plies  time {time.time()-t0:.0f}s")
     if reasons:
         print("reasons:", ", ".join(f"{k}={v}" for k, v in sorted(reasons.items(), key=lambda kv: -kv[1])))
-    errs = [why for _, why, _ in results if why.startswith("error") or "illegal" in why or why == "no move"]
+    errs = [why for _, why, _, _ in results if why.startswith("error") or "illegal" in why or why == "no move"]
     if errs:
         print(f"problems: {len(errs)}")
         for x in errs[:8]:
