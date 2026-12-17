@@ -1,6 +1,6 @@
 # RookChessBot - improvement base from lost games vs Stockfish
 
-State as of 2026-12-17 11:00 UTC (08:00 local). Live bot: `RookChessBot`
+State as of 2026-12-17 12:00 UTC (09:00 local). Live bot: `RookChessBot`
 (lichess), engine RKNUE9 (`F509CAF26A55EF0A` / `E3A333A0408D4F2A`), Threads 3,
 Hash 512, Ponder, Move Overhead 200, gm2001 book, Syzygy.
 
@@ -19,21 +19,21 @@ Hash 512, Ponder, Move Overhead 200, gm2001 book, Syzygy.
   excluded from aggregates/top lists (`logs/bot_loss_report.md`; the console
   counters in `bot_analyze.py` use the same contested filter).
 - Cumulative master: `D:\nnue-data\bot_games\loss_analysis_all.jsonl`
-  (1418 rows, 18 games; 1259 contested). Raw report: `logs/bot_loss_report.md`.
+  (1497 rows, 19 games; 1329 contested). Raw report: `logs/bot_loss_report.md`.
 
 ## Bot record (first observation window)
 
-- Started 03:05 local (06:05 UTC). First ~4.5 h: 32 games, **10W 13D 9L**
-  (score 52%). All-time 513 games; ratings: blitz 2597, bullet 2630,
+- Started 03:05 local (06:05 UTC). First ~5.5 h: 38 games, **12W 16D 10L**
+  (score 52.6%). All-time 519 games; ratings: blitz 2600, bullet 2628,
   rapid 2649, classical 2231.
-- Losses tonight, by mechanism (9 total):
-  - **Gradual positional / endgame drift (6):** TYTsvWqP (2857, blitz),
+- Losses tonight, by mechanism (10 total):
+  - **Gradual positional / endgame drift (7):** TYTsvWqP (2857, blitz),
     vhbovsax (2520, blitz), mrzXGXVj (2941, rapid), JsnYKmhk (2681, blitz),
-    zAuXn2ZP (2325, blitz), ZUxrfx1W (2884, bullet).
+    zAuXn2ZP (2325, blitz), ZUxrfx1W (2884, bullet), TetACjWR (2927, blitz).
   - **Sharp-position optimism / false draw (2):** 2GI1uvV6 (2900, rapid),
     rhRARceC (2977, bullet).
   - **Sudden-death time management (1):** 16eYe5zo (2751, rapid 600+0).
-- All 7 losses through 09:30 UTC were with Black; the two 10:06/10:15 bullet
+- All 7 losses through 09:30 UTC were with Black; the 10:06/10:15 bullet
   losses (vs 2884/2977) were with White. Color pattern is not a finding yet.
 
 ## Key game readings
@@ -49,31 +49,34 @@ Hash 512, Ponder, Move Overhead 200, gm2001 book, Syzygy.
 | zAuXn2ZP | 300+2 | RoboDoXadrez 2325 | gradual endgame drift: SF -50 at m55 -> -230 by m63 (rook ending) |
 | **rhRARceC** | 60+1 | RecklessEngine 2977 | engine 0 vs SF -98/-83 at m33/35, div grows to +281 at m49; 49.a4 collapses; bullet time pressure |
 | ZUxrfx1W | 60+2 | ronitron 2884 | gradual endgame loss (SF -100 -> -300 by m53); 61.f6 in a dead-lost position (eval -530/-754) |
+| TetACjWR | 180+1 | jpg-bot 2927 | gradual, mean div +36; engine -50..+70 while SF -217..-355 at m57-61; no single blunder |
 
 ## Findings
 
 1. **The engine's eval agrees closely with Stockfish 16 on average.**
-   - Tonight (9 losses): ~700 contested moves, mean div ~+6 cp, mean |div| ~40.
-   - All 18 analysed losses: 1259 contested moves, mean div +6 cp,
-     mean |div| 40 cp. By phase: opening +6 (n=216), middlegame +20 (n=672),
-     endgame -18 (n=371). The engine is mildly optimistic in the middlegame
-     and pessimistic in endgames.
+   - Tonight (10 losses): 742 contested moves, mean div +8.0 cp,
+     mean |div| 37 cp, median 20.
+   - All 19 analysed losses: 1329 contested moves, mean div +7.7 cp,
+     mean |div| 40.5 cp, median 22. By phase: opening +6.6 (n=228),
+     middlegame +21.7 (n=720), endgame -17.9 (n=381). The engine is mildly
+     optimistic in the middlegame and pessimistic in endgames.
 2. **Tactical blindness is not the main leak.**
-   - 11 SF-blunders (>=150 cp) in 1259 contested moves; engine saw 8,
+   - 11 SF-blunders (>=150 cp) in 1329 contested moves; engine saw 8,
      missed 2. One "miss" is `pFcUQeps` 23.Qc5 (Dec 5, SF drop 296 cp,
      rc_drop 3, playable position). The other is `ZUxrfx1W` 61.f6 at eval
      -530/-754 (already lost; conversion artifact). So **one meaningful
-     missed blunder in 18 games**.
+     missed blunder in 19 games**.
 3. **Two concrete engine weaknesses show up in the losses.**
-   - **Sharp-position false draw / optimism.** In `2GI1uvV6` the engine
+   - **Sharp-position optimism / false draw.** In `2GI1uvV6` the engine
      returned exactly 0.00 for 7 consecutive moves while SF said white
      +105..+247; direct replay: 0.00 at 1 s/3 s/depth 16, +126 at depth 18
      (T3), and SF16 deepens to +350/+390 at depth 20/24. So the 0.00 is not
      a real forced draw. `rhRARceC` shows the same shape (engine 0 vs SF -98
-     at m33, divergence +281 by m49, then collapse). This is search/eval
-     quality in sharp positions with exposed kings - the top engine lever
-     after the TM fix.
-   - **Gradual positional / endgame drift (6/9).** No single error; eval
+     at m33, divergence +281 by m49, then collapse), and `TetACjWR` was
+     +150..+200 optimistic through m57-61 right before the slide (engine
+     -50..+70 vs SF -217..-355). This is search/eval quality in sharp
+     positions with exposed kings - the top engine lever after the TM fix.
+   - **Gradual positional / endgame drift (7/10).** No single error; eval
      slides from equal to -150..-300 over 10-30 quiet moves while the engine
      roughly tracks SF. Raw positional strength and opening/book ground
      conceded early (Caro-Kann Advance -85 by m25; QGD rook ending drift).
@@ -93,13 +96,13 @@ Hash 512, Ponder, Move Overhead 200, gm2001 book, Syzygy.
    unaffected). Screen with real clock play (30+0/60+0 old vs new: flags +
    final clock + score) when the bot pauses. Removes flag losses.
 2. **Sharp-position search/eval quality** - the clearest engine-level defect
-   found (`2GI1uvV6`, `rhRARceC`). Levers:
+   found (`2GI1uvV6`, `rhRARceC`, `TetACjWR`). Levers:
    - **F35**: relabel the 3M gensfen positions with SF16@depth13 labels
      (paused at 834,266/3M, ~6.5 h left), then stacked test vs RKNUE9.
    - **D27** Correction History / ProbCut (CPW-standard search features).
    - Investigate the false 0.00: is it a repetition/`drawn()` artifact or an
      NNUE blind spot? A targeted fix may be cheap and high-value.
-3. **Gradual positional / endgame strength (6/9 losses).** Same net/search
+3. **Gradual positional / endgame strength (7/10 losses).** Same net/search
    levers as (2); plus endgame eval calibration (endgame aggregate is the
    only persistently negative phase: mean -18 cp, ~15% of endgame moves
    engine-pessimistic >=100 cp vs SF).
