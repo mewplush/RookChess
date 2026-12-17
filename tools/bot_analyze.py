@@ -1,6 +1,6 @@
 """Diagnose RookChessBot lost lichess games: its readings vs Stockfish.
 
-For each lost game in the newest games_*.ndjson snapshot (tools/bot_games.py),
+For each NEW lost game in the newest games_*.ndjson snapshot (tools/bot_games.py),
 at every position where the bot is to move:
   - RookChess (champion folder) eval @--movetime (Threads as configured)
   - Stockfish 16 eval @--sf-depth
@@ -12,11 +12,14 @@ Derived per move (all from the BOT's perspective):
   rc_drop  = rc_before - rc_after    (engine: how much it saw the move cost)
   missed   = sf_drop >= 150 and rc_drop < 60   (SF blunder the engine did not see)
 
-Writes: JSONL of all analysed moves + a markdown report with per-game table,
-phase aggregates, top blind spots and top missed blunders.
+Rows are appended to the cumulative master JSONL
+(D:\\nnue-data\\bot_games\\loss_analysis_all.jsonl); games already in the
+master are skipped unless --force. The cumulative markdown report
+(logs/bot_loss_report.md) is regenerated via tools/bot_report.py.
 
 Usage: bot_analyze.py [--max-games 8] [--movetime 150] [--threads 3]
-                      [--sf-depth 13] [--snapshot PATH] [--json-out PATH]
+                      [--sf-depth 13] [--snapshot PATH] [--only-ids a,b]
+                      [--force] [--low-priority] [--master PATH]
 """
 import argparse
 import ctypes
@@ -25,17 +28,19 @@ import io
 import json
 import statistics
 import sys
-from datetime import datetime, timezone
 from pathlib import Path
 
 import chess
 import chess.engine
 import chess.pgn
 
+import bot_report
+
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_ENGINE = ROOT / "engines" / "camp_t9b_endpoint" / "rookchess.exe"
 DEFAULT_SF = Path(r"D:\training_data_nnue\stockfish-windows-x86-64.exe")
 GAMEDIR = Path(r"D:\nnue-data\bot_games")
+MASTER = GAMEDIR / "loss_analysis_all.jsonl"
 REPORT_DIR = ROOT / "logs"
 BOT_DEFAULT = "RookChessBot"
 
@@ -109,12 +114,6 @@ def latest_snapshot():
     return snaps[-1]
 
 
-def fmt_ts(ms):
-    if not ms:
-        return "?"
-    return datetime.fromtimestamp(ms / 1000, tz=timezone.utc).strftime("%m-%d %H:%M")
-
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--snapshot", default=None)
@@ -125,8 +124,12 @@ def main():
     ap.add_argument("--threads", type=int, default=3)
     ap.add_argument("--sf-depth", type=int, default=13)
     ap.add_argument("--max-games", type=int, default=8)
-    ap.add_argument("--json-out", default=None)
-    ap.add_argument("--report", default=None)
+    ap.add_argument("--only-ids", default=None, help="comma-separated game ids")
+    ap.add_argument("--force", action="store_true", help="re-analyse games already in master")
+    ap.add_argument("--master", default=str(MASTER))
+    ap.add_argument("--report", default=str(REPORT_DIR / "bot_loss_report.md"))
+    ap.add_argument("--json-out", default=None, help="optional dump of this run's rows")
+    ap.add_argument("--no-report", action="store_true")
     ap.add_argument("--low-priority", action="store_true", help="run below normal priority (children inherit)")
     args = ap.parse_args()
 
@@ -138,7 +141,12 @@ def main():
 
     snap = Path(args.snapshot) if args.snapshot else latest_snapshot()
     games = [json.loads(ln) for ln in snap.read_text(encoding="utf-8").splitlines() if ln.strip()]
-    losses = []
+    master = Path(args.master)
+    existing = bot_report.load_master(master)
+    analyzed = {r["game"] for r in existing}
+    only = set(args.only_ids.split(",")) if args.only_ids else None
+
+    cands = []
     for g in games:
         if g.get("variant", "standard") != "standard" or not g.get("moves"):
             continue
@@ -147,23 +155,33 @@ def main():
         if g.get("initialFen") and g["initialFen"] != chess.STARTING_FEN:
             continue
         res, color = bot_result(g, args.bot)
-        if res == "L":
-            losses.append((g, color))
-    losses.sort(key=lambda t: t[0].get("createdAt", 0), reverse=True)
-    losses = losses[: args.max_games]
-    print(f"snapshot {snap.name}: {len(games)} games, analysing {len(losses)} losses, "
-          f"engine {args.engine} @{args.movetime}ms T{args.threads} vs SF depth {args.sf_depth}", flush=True)
+        if res != "L":
+            continue
+        gid = g["id"]
+        if only is not None and gid not in only:
+            continue
+        if gid in analyzed and not args.force:
+            continue
+        cands.append((g, color))
+    cands.sort(key=lambda t: t[0].get("createdAt", 0), reverse=True)
+    losses = cands[: args.max_games]
+    print(f"snapshot {snap.name}: {len(games)} games, master has {len(analyzed)} games; "
+          f"analysing {len(losses)} new losses; engine {args.engine} @{args.movetime}ms T{args.threads} vs SF depth {args.sf_depth}",
+          flush=True)
     if not losses:
-        print("no lost games in snapshot.")
+        print("no new losses to analyse.")
+        if existing and not args.no_report:
+            bot_report.build(existing, args.report)
+            print(f"report refreshed: {args.report}")
         return
 
+    nh = net_hash(args.engine)
     rc = chess.engine.SimpleEngine.popen_uci(args.engine, timeout=None)
     rc.configure({"Threads": args.threads, "Hash": 512, "Move Overhead": 0})
     sf = chess.engine.SimpleEngine.popen_uci(args.sf, timeout=None)
     sf.configure({"Threads": 1, "Hash": 64})
 
     all_rows = []
-    per_game = []
     try:
         for gi, (g, color) in enumerate(losses, 1):
             bot_white = color == "white"
@@ -172,6 +190,12 @@ def main():
             if pgn_game is None:
                 print(f"  [{gi}/{len(losses)}] {g['id']} PGN parse failed; skipped", flush=True)
                 continue
+            clk = g.get("clock") or {}
+            meta = {
+                "ts": g.get("createdAt", 0), "speed": g.get("speed", "?"),
+                "tc": f"{clk.get('initial', '?')}+{clk.get('increment', '?')}",
+                "net": nh, "mv_ms": args.movetime, "sf_d": args.sf_depth,
+            }
             board = pgn_game.board()
             rows = []
             for mv in pgn_game.mainline_moves():
@@ -188,6 +212,7 @@ def main():
                         "rc_top": top_move(rc_b_i), "sf_top": top_move(sf_b_i),
                         "rc_before": rc_b, "sf_before": sf_b, "fen": board.fen(),
                     }
+                    row.update(meta)
                     board.push(mv)
                     if board.is_game_over():
                         rc_a = sf_a = terminal_cp(board)
@@ -212,92 +237,28 @@ def main():
                 divs = [r["div"] for r in rows]
                 bl = [r for r in rows if r["sf_drop"] >= 150]
                 missed = [r for r in bl if r["missed"]]
-                per_game.append({
-                    "id": g["id"], "ts": g.get("createdAt", 0), "speed": g.get("speed", "?"),
-                    "clock": g.get("clock"), "color": color, "moves": len(rows),
-                    "mean_div": statistics.mean(divs), "opt": sum(d >= 100 for d in divs),
-                    "pess": sum(d <= -100 for d in divs), "blunders": len(bl), "missed": len(missed),
-                })
                 print(f"  [{gi}/{len(losses)}] {g['id']} {g.get('speed', '?')} {color} "
-                      f"moves={len(rows)} mean_div={per_game[-1]['mean_div']:+.0f} "
+                      f"moves={len(rows)} mean_div={statistics.mean(divs):+.0f} "
                       f"blunders={len(bl)} missed={len(missed)}", flush=True)
     finally:
         rc.quit()
         sf.quit()
 
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-    json_out = Path(args.json_out) if args.json_out else GAMEDIR / f"analysis_{stamp}.jsonl"
-    json_out.write_text("".join(json.dumps(r) + "\n" for r in all_rows), encoding="utf-8")
+    # merge into master (replace rows of re-analysed ids)
+    new_ids = {r["game"] for r in all_rows}
+    kept = [r for r in existing if r["game"] not in new_ids]
+    master.parent.mkdir(parents=True, exist_ok=True)
+    with open(master, "w", encoding="utf-8") as f:
+        for r in kept + all_rows:
+            f.write(json.dumps(r) + "\n")
 
-    # ---------- report ----------
-    L = []
-    L.append("# RookChessBot lost games - engine readings vs Stockfish")
-    L.append("")
-    L.append(f"- snapshot: `{snap.name}`  |  analyses: {stamp} UTC")
-    L.append(f"- engine: `{args.engine}` (net `{net_hash(args.engine)}`) @{args.movetime} ms, Threads {args.threads}")
-    L.append(f"- reference: Stockfish 16 @depth {args.sf_depth}, Threads 1")
-    L.append("- all differences are from the **bot's perspective**: `div = rc - sf` (>0 = engine more optimistic than SF); "
-             "`sf_drop`/`rc_drop` = loss in cp across the played move.")
-    L.append("")
-    L.append("## Per game")
-    L.append("")
-    L.append("| game | date UTC | speed | TC | bot color | bot moves | mean div | opt>=100 | pess<=-100 | SF blunders | missed |")
-    L.append("|---|---|---|---|---|---|---|---|---|---|---|")
-    for p in per_game:
-        clk = p["clock"] or {}
-        tc = f"{clk.get('initial', '?')}+{clk.get('increment', '?')}"
-        L.append(f"| {p['id']} | {fmt_ts(p['ts'])} | {p['speed']} | {tc} | {p['color']} | {p['moves']} | "
-                 f"{p['mean_div']:+.0f} | {p['opt']} | {p['pess']} | {p['blunders']} | {p['missed']} |")
+    if args.json_out:
+        Path(args.json_out).write_text("".join(json.dumps(r) + "\n" for r in all_rows), encoding="utf-8")
 
-    L.append("")
-    L.append("## Aggregates by phase")
-    L.append("")
-    L.append("| phase | moves | mean div | median |div| | opt>=100 | pess<=-100 | SF blunders (>=150) | engine saw (>=100) | missed (<60) |")
-    L.append("|---|---|---|---|---|---|---|---|---|")
-    for ph in ("opening", "middlegame", "endgame"):
-        rr = [r for r in all_rows if r["phase"] == ph]
-        if not rr:
-            continue
-        bl = [r for r in rr if r["sf_drop"] >= 150]
-        L.append(f"| {ph} | {len(rr)} | {statistics.mean(r['div'] for r in rr):+.0f} | "
-                 f"{statistics.median(abs(r['div']) for r in rr):.0f} | "
-                 f"{sum(r['div'] >= 100 for r in rr)} | {sum(r['div'] <= -100 for r in rr)} | "
-                 f"{len(bl)} | {sum(r['rc_drop'] >= 100 for r in bl)} | {sum(r['missed'] for r in bl)} |")
-    if all_rows:
-        bl = [r for r in all_rows if r["sf_drop"] >= 150]
-        L.append("")
-        L.append(f"**Overall:** {len(all_rows)} bot moves, mean div {statistics.mean(r['div'] for r in all_rows):+.0f} cp, "
-                 f"mean |div| {statistics.mean(abs(r['div']) for r in all_rows):.0f} cp; "
-                 f"{len(bl)} SF-blunders (>=150 cp), engine saw {sum(r['rc_drop'] >= 100 for r in bl)}, "
-                 f"missed {sum(r['missed'] for r in bl)}.")
-
-    def rowline(r):
-        return (f"| {r['game']} | {r['fullmove']}. {r['san']} | {r['phase']} | {r['div']:+.0f} | "
-                f"{r['rc_before']:+d} | {r['sf_before']:+d} | {r['sf_drop']:+.0f} | {r['rc_drop']:+.0f} | "
-                f"`{r['rc_top'] or '-'}` / `{r['sf_top'] or '-'}` | `{r['fen']}` |")
-
-    L.append("")
-    L.append("## Top blind spots - engine more optimistic than SF about the bot's position")
-    L.append("")
-    L.append("| game | move | phase | div | rc | sf | sf_drop | rc_drop | rc_top / sf_top | fen |")
-    L.append("|---|---|---|---|---|---|---|---|---|---|")
-    for r in sorted(all_rows, key=lambda r: -r["div"])[:12]:
-        L.append(rowline(r))
-
-    L.append("")
-    L.append("## Top missed blunders - SF says the played move lost >=150 cp, engine's own eval saw <60 cp")
-    L.append("")
-    L.append("| game | move | phase | div | rc | sf | sf_drop | rc_drop | rc_top / sf_top | fen |")
-    L.append("|---|---|---|---|---|---|---|---|---|---|")
-    for r in sorted((r for r in all_rows if r["missed"]), key=lambda r: -r["sf_drop"])[:12]:
-        L.append(rowline(r))
-
-    report = Path(args.report) if args.report else REPORT_DIR / "bot_loss_report.md"
-    report.write_text("\n".join(L) + "\n", encoding="utf-8")
-    latest_copy = REPORT_DIR / f"bot_loss_report_{stamp}.md"
-    if report.resolve() != latest_copy.resolve():
-        latest_copy.write_text("\n".join(L) + "\n", encoding="utf-8")
-    print(f"wrote {json_out} ({len(all_rows)} rows) and {report}")
+    if not args.no_report:
+        rows_all = bot_report.load_master(master)
+        bot_report.build(rows_all, args.report)
+        print(f"master {master}: {len(rows_all)} rows / {len({r['game'] for r in rows_all})} games; report {args.report}")
 
 
 if __name__ == "__main__":
