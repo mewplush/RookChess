@@ -404,6 +404,14 @@ D29. Threads scaling check: SPRT Threads=1 vs 4 vs 8 @100ms (Lazy SMP
     (reserved=1): captures most of it; T3->T4 adds nodes not depth,
     oversubscription risk at concurrency 3. Threads are the biggest
     free lever at short TC when cores are idle — keep bot at >=3.
+D30. False-draw / sharp-position eval audit (bot observation 2GI1uvV6):
+    FEN 5rk1/5p1p/p1p2p2/8/R2r4/2Np3P/1P4P1/3Q1KBq b - - 1 28. Engine
+    returns exactly 0.00 at depth 12-18 (T1 H128) and at 1s/3s/depth16
+    (T3 H512), +126 at depth18 T3; SF16 d16/20/24 = white +160/+350/+390.
+    Check drawn()/repetition and 50-move logic first, then NNUE static eval
+    on the FEN. If a search artifact: fix + add regression FEN to bench.
+    If eval: training-data/target candidate (ties into F35). The 0.00
+    persisted for 7 bot moves (m22-28) in the live rapid game.
 
 E. META / INFRA
 ---------------
