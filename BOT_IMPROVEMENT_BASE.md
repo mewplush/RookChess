@@ -113,9 +113,28 @@ Hash 512, Ponder, Move Overhead 200, gm2001 book, Syzygy.
    ProbCut saves ~28% nodes at zero MAE-vs-SF cost; capture LMR is
    speed-neutral here. Fresh-seed SPRT (seed99, up to 2000 @20ms)
    launched to resolve; if H1 there, still needs @100ms non-negative
-   before staging `engines/RKENG2/` + bot-engines swap. Remaining ports
-   queued: cut/PV node framework adjustments (Step 16 r tweaks), NMP
-   verification search, QS SEE/delta refinements, correction history (D27).
+   before staging `engines/RKENG2/` + bot-engines swap. **Depth-gap
+   roadmap (researched in SF16 source 2026-12-18; nodes@depth13 gensfen
+   SF ~18k vs RKENG2 ~140-430k = ~14x gap):** (1) Step-14 shallow-pruning
+   faithful port (~120 Elo in SF): futility on *lmrDepth* for quiets AND
+   captures (ours: raw-depth quiets only), continuation-history pruning
+   in the loop, SEE capture pruning with discovered-attack exception,
+   moveCount pruning via picker. (2) Step-16/17 full LMR framework
+   (~117): PV/cut/TTPV node types, all r adjustments (ttPv, cutNode,
+   prev moveCount, cutoffCnt, ttCapture), doDeeper/doShallower/doEvenDeeper
+   re-searches (ours: plain fail-high re-search only). (3) Movepick
+   histories bundle: main+continuation(0,1,3)+capture history in ordering
+   AND statScore with SF weights (ours parked at 0 after K2/K3 but never
+   as the joint SF bundle). (4) NMP verification search (Step 9, ~35).
+   (5) Singular extensions full form (Step 15, ~94: double-ext limits,
+   singularQuietLMR) + check extensions. (6) Qsearch pruning (futility,
+   SEE>=1 gate, conthist pruning; ~18 combined). (7) Correction history
+   eval tables (D27). (8) TT 3-slot clusters (ours: 1 slot/index).
+   Screening metric per port: nodes-to-depth13 on a fixed gensfen sample
+   + depth@1s (minutes, no SPRT noise); SPRT (cutechess pentanomial) only
+   for survivors. Honest ceiling: +7 nominal depth at fixed time needs
+   ~10^3-10^4x fewer nodes (impossible); target = close 14x nodes gap to
+   ~3x (+1.5-2 depth) + Elo from speed at game TCs.
    Motivation (2026-12-18 bench, single thread, hash 64, depth 13,
    gensfen sample x6): SF16 needs 8k-29k nodes (~44 ms avg) where
    RookChess needs 200k-10.2M nodes (median ~1 s, worst 23.8 s) at
