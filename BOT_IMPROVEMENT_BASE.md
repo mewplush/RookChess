@@ -90,26 +90,56 @@ Hash 512, Ponder, Move Overhead 200, gm2001 book, Syzygy.
 
 ## Where to improve (ranked)
 
-1. **Sudden-death TM fix (D25a, ready on branch `exp/d25a-sudden-death`,
+1. **Port Stockfish's pruning/reduction suite (F38, user-directed 2026-12-18,
+   next in queue).** Add almost all of SF16's search pruning/reduction
+   techniques to RookChess, one at a time behind flags, SPRT each (never
+   batch blind: lessons in `notes.txt` / `discoveries.txt`):
+   reverse futility (static null move), razoring, null-move pruning,
+   ProbCut, futility pruning (main search + qsearch), SEE pruning in the
+   move loop (+ low-depth SEE razoring), late move reductions with
+   history-adjusted reduction table, history/countermove-history move
+   pruning, singular extensions / multi-cut, internal iterative reduction
+   (IIR), qsearch delta pruning. Source of truth: Stockfish 16 (`sf_16`)
+   `src/search.cpp` + `src/movepick.cpp` (source cloned 2026-12-18 to
+   `tools/stockfish_src/`, sf_16 @68e1e9b, gitignored).
+   **RKENG2 v1 landed 2026-12-18** (branch `exp/rkeng2-sf-pruning`):
+   ProbCut + in-check small ProbCut, capture LMR, singular negative
+   extensions (params: `probcut_margin/improving/check_margin`,
+   `lmr_capture_div`). Depth-13 bench vs old engine, same net: 3.19x
+   total time on startpos+sharp+6 gensfen (worst case 17.0s -> 4.1s);
+   SPRT400@20ms validation running. Remaining ports queued: cut/PV node
+   framework adjustments (Step 16 r tweaks), NMP verification search,
+   QS SEE/delta refinements, correction history (D27).
+   Motivation (2026-12-18 bench, single thread, hash 64, depth 13,
+   gensfen sample x6): SF16 needs 8k-29k nodes (~44 ms avg) where
+   RookChess needs 200k-10.2M nodes (median ~1 s, worst 23.8 s) at
+   similar nps (~400k both) - i.e. the gap is nodes-to-depth
+   (selectivity), which is exactly this item. Acceptance per technique:
+   (a) nodes-to-depth on the gensfen bench sample drops materially with
+   no fixed-depth eval regression vs SF16, then (b) SPRT @20/100 ms.
+2. **Sudden-death TM fix (D25a, ready on branch `exp/d25a-sudden-death`,
    `8d8980a`).** When `inc == 0` use divisor 50 (Stockfish's default mtg)
    instead of 30; increment games and movetime path unchanged (net SPRTs
    unaffected). Screen with real clock play (30+0/60+0 old vs new: flags +
    final clock + score) when the bot pauses. Removes flag losses.
-2. **Sharp-position search/eval quality** - the clearest engine-level defect
+3. **Sharp-position search/eval quality** - the clearest engine-level defect
    found (`2GI1uvV6`, `rhRARceC`, `TetACjWR`). Levers:
-   - **F35**: relabel the 3M gensfen positions with SF16@depth13 labels
-     (paused at 834,266/3M, ~6.5 h left), then stacked test vs RKNUE9.
-   - **D27** Correction History / ProbCut (CPW-standard search features).
+   - **F35 DONE 2026-12-18 07:27**: 3M gensfen positions relabelled with
+     SF16@depth13 (`D:\nnue-data\gensfen_relabel_full.tsv`, 3,000,000 rows;
+     vs old depth-8 labels MAE 534.3 cp, sign agreement 0.942, corr 0.937).
+     Next: stacked test vs RKNUE9.
+   - **D27** Correction History / ProbCut (CPW-standard search features;
+     ProbCut also lands via F38).
    - Investigate the false 0.00: is it a repetition/`drawn()` artifact or an
      NNUE blind spot? A targeted fix may be cheap and high-value.
-3. **Gradual positional / endgame strength (7/10 losses).** Same net/search
-   levers as (2); plus endgame eval calibration (endgame aggregate is the
+4. **Gradual positional / endgame strength (7/10 losses).** Same net/search
+   levers as (3); plus endgame eval calibration (endgame aggregate is the
    only persistently negative phase: mean -18 cp, ~15% of endgame moves
    engine-pessimistic >=100 cp vs SF).
-4. **Opening / Black-side review (D28 book tuning).** gm2001 is an old book;
+5. **Opening / Black-side review (D28 book tuning).** gm2001 is an old book;
    some Black lines exit slightly worse (Caro-Kann Advance -85 cp by m25).
    Book depth/weight sweep directly affects lichess rating.
-5. **Tactical misses** - 1 meaningful miss in 18 lost games; low priority.
+6. **Tactical misses** - 1 meaningful miss in 18 lost games; low priority.
 
 ## Artifacts
 

@@ -25,3 +25,6 @@ __pycache__/
 
 # Downloaded gensfen pilot binaries (F33)
 /tools/gensfen/
+
+# Stockfish 16 source, reference only (F38/RKENG2)
+/tools/stockfish_src/
