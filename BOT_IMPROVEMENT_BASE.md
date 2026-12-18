@@ -105,11 +105,17 @@ Hash 512, Ponder, Move Overhead 200, gm2001 book, Syzygy.
    **RKENG2 v1 landed 2026-12-18** (branch `exp/rkeng2-sf-pruning`):
    ProbCut + in-check small ProbCut, capture LMR, singular negative
    extensions (params: `probcut_margin/improving/check_margin`,
-   `lmr_capture_div`). Depth-13 bench vs old engine, same net: 3.19x
-   total time on startpos+sharp+6 gensfen (worst case 17.0s -> 4.1s);
-   SPRT400@20ms validation running. Remaining ports queued: cut/PV node
-   framework adjustments (Step 16 r tweaks), NMP verification search,
-   QS SEE/delta refinements, correction history (D27).
+   `lmr_capture_div`, `probcut_on`). Depth-13 bench vs old engine, same
+   net: 3.19x total time on startpos+sharp+6 gensfen (worst case
+   17.0s -> 4.1s). **SPRT400@20ms seed7: -5.2 Elo CI[-31,+20], LLR -0.61
+   = inconclusive, NO promotion** (LINEAGE rule: H1/CI-excl-0 + fresh
+   seed + non-negative @100ms). Ablation bench indicted nobody:
+   ProbCut saves ~28% nodes at zero MAE-vs-SF cost; capture LMR is
+   speed-neutral here. Fresh-seed SPRT (seed99, up to 2000 @20ms)
+   launched to resolve; if H1 there, still needs @100ms non-negative
+   before staging `engines/RKENG2/` + bot-engines swap. Remaining ports
+   queued: cut/PV node framework adjustments (Step 16 r tweaks), NMP
+   verification search, QS SEE/delta refinements, correction history (D27).
    Motivation (2026-12-18 bench, single thread, hash 64, depth 13,
    gensfen sample x6): SF16 needs 8k-29k nodes (~44 ms avg) where
    RookChess needs 200k-10.2M nodes (median ~1 s, worst 23.8 s) at

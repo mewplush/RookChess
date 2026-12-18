@@ -87,6 +87,7 @@ pub mod params {
     static PROBCUT_IMPROVING: AtomicI32 = AtomicI32::new(61);
     static PROBCUT_CHECK_MARGIN: AtomicI32 = AtomicI32::new(413);
     static LMR_CAPTURE_DIV: AtomicI32 = AtomicI32::new(2);
+    static PROBCUT_ON: AtomicI32 = AtomicI32::new(1);
     static ASPIRATION_DELTA: AtomicI32 = AtomicI32::new(18);
     static ASPIRATION_MAX: AtomicI32 = AtomicI32::new(300);
     static ASPIRATION_GROW: AtomicI32 = AtomicI32::new(2);
@@ -167,6 +168,8 @@ pub mod params {
     pub fn probcut_check_margin() -> i32 { PROBCUT_CHECK_MARGIN.load(Ordering::Relaxed) }
     #[inline]
     pub fn lmr_capture_div() -> i32 { LMR_CAPTURE_DIV.load(Ordering::Relaxed) }
+    #[inline]
+    pub fn probcut_on() -> i32 { PROBCUT_ON.load(Ordering::Relaxed) }
     #[inline]
     pub fn aspiration_delta() -> i32 { ASPIRATION_DELTA.load(Ordering::Relaxed) }
     #[inline]
@@ -329,6 +332,10 @@ pub mod params {
                 let v = value.round() as i64;
                 LMR_CAPTURE_DIV.store(v.clamp(0, 8) as i32, Ordering::Relaxed);
             }
+            "probcut_on" => {
+                let v = value.round() as i64;
+                PROBCUT_ON.store(v.clamp(0, 1) as i32, Ordering::Relaxed);
+            }
             "aspiration_delta" => {
                 let v = value.round() as i64;
                 ASPIRATION_DELTA.store(v.clamp(5, 100) as i32, Ordering::Relaxed);
@@ -418,6 +425,7 @@ pub mod params {
             "probcut_improving" => Some(PROBCUT_IMPROVING.load(Ordering::Relaxed) as f64),
             "probcut_check_margin" => Some(PROBCUT_CHECK_MARGIN.load(Ordering::Relaxed) as f64),
             "lmr_capture_div" => Some(LMR_CAPTURE_DIV.load(Ordering::Relaxed) as f64),
+            "probcut_on" => Some(PROBCUT_ON.load(Ordering::Relaxed) as f64),
             "aspiration_delta" => Some(ASPIRATION_DELTA.load(Ordering::Relaxed) as f64),
             "aspiration_max" => Some(ASPIRATION_MAX.load(Ordering::Relaxed) as f64),
             "aspiration_grow" => Some(ASPIRATION_GROW.load(Ordering::Relaxed) as f64),
@@ -441,7 +449,7 @@ pub mod params {
             "lmr_base", "lmr_div", "lmr_pv", "lmr_improving", "lmr_check", "lmr_hist_div",
             "qs_futility", "aspiration_delta", "aspiration_max", "aspiration_grow", "aspiration_grow_add", "falling_margin",
             "hybrid_mat", "conthist_w1", "conthist_w2", "caphist_w", "rule50_div",
-            "probcut_margin", "probcut_improving", "probcut_check_margin", "lmr_capture_div",
+            "probcut_margin", "probcut_improving", "probcut_check_margin", "lmr_capture_div", "probcut_on",
         ]
     }
 }
@@ -1250,7 +1258,7 @@ impl Searcher {
 
         // ProbCut (SF16 step 11, RKENG2/F38): if a good capture holds well
         // above beta in a shallow search, prune the whole node. Non-PV only.
-        if !pv && excl.is_none() && !in_check && depth > 3 && beta.abs() < MATE_BOUND {
+        if params::probcut_on() > 0 && !pv && excl.is_none() && !in_check && depth > 3 && beta.abs() < MATE_BOUND {
             let prob_beta = beta + params::probcut_margin()
                 - params::probcut_improving() * improving as i32;
             let tt_blocks = ent.map_or(false, |e| {
@@ -1291,7 +1299,7 @@ impl Searcher {
 
         // Small ProbCut in check (SF16 step 12, RKENG2/F38): a deep TT lower
         // bound from a capture, far above beta, cuts the node outright.
-        if in_check && !pv && excl.is_none() {
+        if params::probcut_on() > 0 && in_check && !pv && excl.is_none() {
             if let Some(e) = ent {
                 let pc_beta = beta + params::probcut_check_margin();
                 let tt_cap = e.mv.map_or(false, |mv| is_capture(&p.b, mv));
