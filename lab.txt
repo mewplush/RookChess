@@ -1229,3 +1229,100 @@ F39. ROOK ELITE (added 2026-12-18 at user suggestion)
     SPRT vs RKNUE9 (fresh seed + 100ms) per LINEAGE promotion rule.
     Expected gain if Tier A lands: +20-60 Elo (SF15->SF16 net jump was
     ~90 at their scale; our data/compute fraction is far smaller).
+
+================================================================================
+ROOK ELITE - PLAN (new section, 2026-12-19)
+================================================================================
+Goal: a Stockfish-class NNUE (SF19 architecture family) trained and shipped
+in RookChess, closing the eval-quality gap that currently caps our search
+(all pruning calibration problems trace back to eval error >> SF's).
+Non-goals: SF parity (Tier C, compute wall - see F39); changing the search
+(RKENG2 track continues in parallel; Rook Elite must slot into the existing
+search/NNUE interface or a versioned successor).
+
+TARGET ARCHITECTURE (from tools/stockfish19_src, SF19 master):
+  Features : ThreatFeatureSet=FullThreats, PairFeatureSet=PP_3Wide,
+             PSQFeatureSet=K32H3 (nnue_architecture.h:40-42)
+  FT       : L1=1024 transformed dims, LayerStacks=192 raw stacks
+  Head     : fc0 1024->32, SqrClippedReLU + ClippedReLU concat (64),
+             fc1 64->32, SqrClippedReLU + ClippedReLU concat (128),
+             fc2 ->1 (skip connection from fc0 outputs in concat buffer)
+  SF16 simpler reference (Tier A starting point, tools/stockfish_src):
+             HalfKAv2_hm, Transformed=1536 (dual), PSQTBuckets=8,
+             LayerStacks=8, fc0 1536->16, concat SCReLU+ClippedReLU (32),
+             fc1 32->32, fc2 32->1.
+  Ours now : RKNUE4 dump (SPRT preflight): inputs=22528 H=256 L2=32
+             buckets=8 QA=255 QB=64 L3=16 - single-accumulator HalfKA.
+PHASE 0 - MEASURE BEFORE BUILDING (kill criteria first):
+  M0a Speed probe: prototype dual-accumulator FT update in a scratch
+      branch; measure per-node cost vs RKNUE9 H256 (STAGE16 method,
+      interleaved depth10). KILL Tier-A width if >= +150% per-node cost
+      at equal eval agreement on the screen set (tools/screen.py).
+  M0b Trainer throughput: time 1M-row epoch of current train.rs on this
+      CPU; extrapolate 25M corpus x2 epochs. If > 1 week, Tier A needs
+      the PyTorch/GPU trainer written first (decision gate, not default).
+PHASE 1 - INFERENCE PORT (src/nnue.rs):
+  - New file format RKE5 (magic bump; RKNUE4 readers must reject cleanly,
+    wrong-format = explicit error, never silent HCE fallback - bench-check
+    after staging per LINEAGE lesson).
+  - HalfKAv2_hm-style king-bucket feature indexing (10 buckets, mirrored),
+    dual accumulators updated incrementally on make/unmake (both colours
+    active; stack array like current acc[ply] but x2).
+  - PSQT buckets (8) added at root eval only (like SF), LayerStacks
+    selection by non-pawn material popcount, SCReLU head (int32
+    accumulator math mirroring trainer quantization QA/QB).
+  - Gate: screen agreement vs RKNUE9 on 3000-pos set + bench nodes;
+    random-init net must still produce sane evals (no NaN/blowups).
+PHASE 2 - TRAINER PORT (src/train.rs or PyTorch):
+  - Quantized training matching inference exactly (same QA/QB scales,
+    same FT update rules); determinism check: retrain seed7 recipe
+    bit-identical (LINEAGE trainer rule).
+  - Recipe defaults from LINEAGE lessons: --batch 4096 --loss sf
+    --lambda 0.9 --lr 1e-4 --epochs 2 --seed 7 (lr is the sensitive knob;
+    1e-3 catastrophic, 5e-5 worse). Loss target: SF eval + game result
+    blend exactly as current trainer.
+  - Data v1 (existing corpus ONLY): test80 8M + lich2018 3.5M +
+    chessmont_sf 1.2M + deep_elite_sf 1.2M + gensfen_relabel_full 3M
+    (SF13 labels) + oldposv8. Dedupe by FEN hash; clip |cp|<=1000
+    (label-hygiene lesson: clip1000 was null, drop-|cp|>1000 hurt - keep
+    clipping only, no dropping).
+PHASE 3 - FIRST NET + GATES:
+  - Train Tier A scaled-down (FT 1024 dual, stacks 8, PSQT 8 - SF16-class
+    head, NOT full SF19 threats/pairs yet).
+  - Gates in order: (a) screen.py agreement/MAE vs SF16 on held-out set
+    (diagnostic only), (b) bench nodes + per-node cost (kill if >+60%
+    vs RKNUE9 at equal agreement), (c) SPRT vs RKNUE9 @20ms fresh seed,
+    (d) @100ms non-negative (both-TC rule). Promotion per LINEAGE only.
+PHASE 4 - DATA FLYWHEEL (Tier B, only if Tier A promotes):
+  - Self-play generation with the Tier-A engine (rookmatch2-style,
+    varied openings from openings.epd, fixed nodes/move), records =
+    FEN + eval + result. Target 20-50M positions first batch.
+  - Fine-tune from Tier A net (gentle lr 5e-5 x1 is the proven shape;
+    E-recipe one-shot lesson: second elite round was -0.0 - measure).
+  - SF19 features (FullThreats, PP_3Wide pairs, K32H3 PSQT) as Tier A.5
+    ONLY after Tier A promotes; threats features are the expensive part
+    (attack updates on every move) - separate speed probe first.
+PHASE 5 - SCALE DECISION:
+  - If Tier A+B gains >= +30 pooled: evaluate GPU trainer (PyTorch,
+    export to RKE5) vs bigger Rust training; SF19-full architecture
+    (192 stacks, threats+pairs) only with GPU.
+RISKS / LESSONS CARRIED OVER:
+  - Speed tax kills width (W-series: H384/H512 lost at fixed depth in
+    every form despite quality) -> M0 gate before any training spend.
+  - Data distribution poisons (lichess eval DB finetune -48.6) -> keep
+    the proven corpus mix ratios from RKNUE7/8/9 recipes.
+  - Seed variance: fresh-seed confirmation mandatory (G1b seed7 +13 ->
+    fresh -12). Eval-DB-style agreement does NOT resolve strength.
+  - Quantization gap (ORDER OF ATTACK item 0: G2/G3) should land first -
+    it directly improves any net we ship, Elite included.
+TIMELINE (honest ranges, this hardware):
+  M0 probes: days. Phase 1 inference: 2-4 weeks focused. Phase 2 trainer:
+  2-6 weeks (Rust) - GPU trainer similar wall-clock to write, 10-50x
+  faster to run. Phase 3 first train+SPRTs: 1-3 weeks compute-bound.
+  Phase 4 flywheel: months of background generation. Tier C: never on
+  this hardware - explicitly out of scope.
+FIRST ACTIONS (next when scheduled):
+  1. M0a dual-FT speed probe (scratch branch, bench only).
+  2. M0b trainer throughput timing on 1M rows.
+  3. G2/G3 quantization gap (already ORDER OF ATTACK 0).
+================================================================================
