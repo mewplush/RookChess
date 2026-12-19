@@ -1325,4 +1325,30 @@ FIRST ACTIONS (next when scheduled):
   1. M0a dual-FT speed probe (scratch branch, bench only).
   2. M0b trainer throughput timing on 1M rows.
   3. G2/G3 quantization gap (already ORDER OF ATTACK 0).
+TRAINING SYSTEM NOTES (added 2026-12-19, from nnue-pytorch repo/docs;
+DeepWiki page itself blocked the fetcher, upstream repo used instead):
+  - Official trainer is PyTorch (official-stockfish/nnue-pytorch):
+    Docker CUDA/ROCm containers, DDP multi-GPU launcher, sparse
+    binpack data loader (Sopel). GPU minimum 16GB RAM + 8GB VRAM
+    (8GB tight). The FULL threats-recipe dataset is 800+ GB; a single
+    small binpack trains much weaker nets - that is our realistic tier.
+  - Data generation (run_games.py): self-play games with the CURRENT
+    SF binary at fixed nodes/move, recorded as binpack (position +
+    search eval + game result). Loss = winrate regression: sigmoid(eval)
+    blended with result (lambda-style, same family as our --loss sf).
+  - Export: serialize.py writes quantized .nnue (int16/int32 scales);
+    cross_check_eval.py verifies PyTorch forward == engine eval
+    (REQUIRED gate for RKE5 port: same cross-check before any SPRT).
+  - Workflow orchestration: vondele/nettest YAML recipes (stages,
+    restarts, dataset selection) - mirror this structure for our runs
+    instead of ad-hoc scripts; also gives Fishtest-style SPRT gating.
+  - Chess.com blog (rythannguyen) is tournament history (Wikipedia-
+    derived): AlphaZero Dec 2017 catalyst, NNUE era - no training
+    detail. dev.to survey (djinn) is a useful orientation but several
+    numbers are loose (arch shorthand, 60M evals/s, SF18 Elo) - always
+    verify against source (we did: SF19 L1=1024, 192 stacks).
+  REVISED TIER A trainer decision: PyTorch nnue-pytorch-style trainer
+  (adapted to RKE5 arch) is the realistic path IF a GPU >=8GB VRAM is
+  available; on CPU-only this machine the Rust trainer at 25M corpus
+  is the ceiling and SF19-scale training is out of reach (see F39).
 ================================================================================
