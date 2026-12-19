@@ -1229,6 +1229,9 @@ F39. ROOK ELITE (added 2026-12-18 at user suggestion)
     SPRT vs RKNUE9 (fresh seed + 100ms) per LINEAGE promotion rule.
     Expected gain if Tier A lands: +20-60 Elo (SF15->SF16 net jump was
     ~90 at their scale; our data/compute fraction is far smaller).
+    WTA: a shipped RKE5 net that beats RKNUE9 under the LINEAGE promotion
+    rule (H1 + fresh seed + non-negative @100ms) at <= +60% per-node cost;
+    anything less is a measurement exercise, not a promotion.
 
 ================================================================================
 ROOK ELITE - PLAN (new section, 2026-12-19)
@@ -1239,6 +1242,8 @@ in RookChess, closing the eval-quality gap that currently caps our search
 Non-goals: SF parity (Tier C, compute wall - see F39); changing the search
 (RKENG2 track continues in parallel; Rook Elite must slot into the existing
 search/NNUE interface or a versioned successor).
+Convention (2026-12-19): every Rook Elite lab entry carries a "WTA:" line
+(What To Achieve) - a phase is only done when its WTA numbers exist.
 
 TARGET ARCHITECTURE (from tools/stockfish19_src, SF19 master):
   Features : ThreatFeatureSet=FullThreats, PairFeatureSet=PP_3Wide,
@@ -1261,6 +1266,11 @@ PHASE 0 - MEASURE BEFORE BUILDING (kill criteria first):
   M0b Trainer throughput: time 1M-row epoch of current train.rs on this
       CPU; extrapolate 25M corpus x2 epochs. If > 1 week, Tier A needs
       the PyTorch/GPU trainer written first (decision gate, not default).
+  WTA: two numbers in discoveries.txt - (a) dual-FT per-node cost vs
+      RKNUE9 H256 from the scratch probe, kill/continue decided;
+      (b) measured pos/s on 1M rows -> extrapolated days for 25Mx2ep,
+      Rust-vs-GPU trainer decision recorded. Phase 0 is done only when
+      both numbers exist and the kill/continue call is written down.
 PHASE 1 - INFERENCE PORT (src/nnue.rs):
   - New file format RKE5 (magic bump; RKNUE4 readers must reject cleanly,
     wrong-format = explicit error, never silent HCE fallback - bench-check
@@ -1273,6 +1283,11 @@ PHASE 1 - INFERENCE PORT (src/nnue.rs):
     accumulator math mirroring trainer quantization QA/QB).
   - Gate: screen agreement vs RKNUE9 on 3000-pos set + bench nodes;
     random-init net must still produce sane evals (no NaN/blowups).
+  WTA: RKE5 inference runs in-engine (bench + go depth) with evals
+      correlating >0.9 vs RKNUE9 on the screen set at random init is
+      NOT required - instead: zero crashes across bench+perft, evals
+      finite/sane on 3000 positions, nodes/sec within 2x of the M0a
+      dual-FT estimate. Done when the port passes perft + bench.
 PHASE 2 - TRAINER PORT (src/train.rs or PyTorch):
   - Quantized training matching inference exactly (same QA/QB scales,
     same FT update rules); determinism check: retrain seed7 recipe
@@ -1286,6 +1301,10 @@ PHASE 2 - TRAINER PORT (src/train.rs or PyTorch):
     (SF13 labels) + oldposv8. Dedupe by FEN hash; clip |cp|<=1000
     (label-hygiene lesson: clip1000 was null, drop-|cp|>1000 hurt - keep
     clipping only, no dropping).
+  WTA: trainer reproduces a known net bit-identically on retrain
+      (seed7 determinism check, LINEAGE rule) AND cross-checks vs
+      engine eval on 1000 positions (max abs diff within quantization
+      tolerance) before any full-corpus run starts.
 PHASE 3 - FIRST NET + GATES:
   - Train Tier A scaled-down (FT 1024 dual, stacks 8, PSQT 8 - SF16-class
     head, NOT full SF19 threats/pairs yet).
@@ -1293,6 +1312,9 @@ PHASE 3 - FIRST NET + GATES:
     (diagnostic only), (b) bench nodes + per-node cost (kill if >+60%
     vs RKNUE9 at equal agreement), (c) SPRT vs RKNUE9 @20ms fresh seed,
     (d) @100ms non-negative (both-TC rule). Promotion per LINEAGE only.
+  WTA: a promoted RKE5 net (H1 + fresh-seed confirm + @100ms >= 0) OR a
+      written rejection with the failing gate named. "Trained a net"
+      alone is not completion - the gate verdict is the deliverable.
 PHASE 4 - DATA FLYWHEEL (Tier B, only if Tier A promotes):
   - Self-play generation with the Tier-A engine (rookmatch2-style,
     varied openings from openings.epd, fixed nodes/move), records =
@@ -1302,10 +1324,18 @@ PHASE 4 - DATA FLYWHEEL (Tier B, only if Tier A promotes):
   - SF19 features (FullThreats, PP_3Wide pairs, K32H3 PSQT) as Tier A.5
     ONLY after Tier A promotes; threats features are the expensive part
     (attack updates on every move) - separate speed probe first.
+  WTA: >=20M new self-play positions generated+deduped with measured
+      throughput (pos/s recorded), and a fine-tuned net whose SPRT vs
+      the Tier-A net is completed (promote or reject, either verdict
+      counts - undated/unmeasured data does not).
 PHASE 5 - SCALE DECISION:
   - If Tier A+B gains >= +30 pooled: evaluate GPU trainer (PyTorch,
     export to RKE5) vs bigger Rust training; SF19-full architecture
     (192 stacks, threats+pairs) only with GPU.
+  WTA: a written decision with numbers - pooled Elo from Tier A+B,
+      measured GPU-trainer throughput estimate (pos/s on one epoch
+      shard) vs Rust, and an explicit go/no-go on SF19-full features.
+      No decision recorded = phase not done.
 RISKS / LESSONS CARRIED OVER:
   - Speed tax kills width (W-series: H384/H512 lost at fixed depth in
     every form despite quality) -> M0 gate before any training spend.
