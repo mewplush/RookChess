@@ -73,7 +73,7 @@ pub mod params {
     static SEE_QUIET_MARGIN: AtomicI32 = AtomicI32::new(25);
     static SEE_CAPTURE_DEPTH: AtomicI32 = AtomicI32::new(6);
     static SEE_CAPTURE_MARGIN: AtomicI32 = AtomicI32::new(80);
-    static SINGULAR_MIN_DEPTH: AtomicI32 = AtomicI32::new(8);
+    static SINGULAR_MIN_DEPTH: AtomicI32 = AtomicI32::new(12);
     static SINGULAR_DEPTH_MARGIN: AtomicI32 = AtomicI32::new(3);
     static SINGULAR_MARGIN: AtomicI32 = AtomicI32::new(2);
     static SINGULAR_MULTI_MARGIN: AtomicI32 = AtomicI32::new(25);
