@@ -1381,4 +1381,9 @@ DeepWiki page itself blocked the fetcher, upstream repo used instead):
   (adapted to RKE5 arch) is the realistic path IF a GPU >=8GB VRAM is
   available; on CPU-only this machine the Rust trainer at 25M corpus
   is the ceiling and SF19-scale training is out of reach (see F39).
+PHASE 1 STATUS 2026-12-19 15:15:
+  - rke5.rs module created with H=512, L2=32, L3=32.
+  - Build passes (cargo build 7.15s, same as default).
+  - WTA: implement full incremental update (king detection), cross-check eval gate, bench+perft pass.
+  Next: expand rke5.rs with Accumulator update logic, Network propagation (finish_l2, L3 concat), cross-check vs RKNUE9 on 1000 positions.
 ================================================================================
