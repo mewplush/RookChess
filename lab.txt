@@ -1192,3 +1192,40 @@ ORDER OF ATTACK (suggested)
 8. H1/H2 architecture variants only after A3-scale data exists.
 9. L. WIDTH EXPLOITATION (W1-W4): NPS probe -> long-train H384 (W3) ->
    crossover TC (W2) -> width+poisonous-data (W4). User priority.
+
+F39. ROOK ELITE (added 2026-12-18 at user suggestion)
+    Replica of the Stockfish-16 NNUE architecture class in RookChess:
+    HalfKAv2_hm king-bucketed input features (tools/stockfish_src/src/
+    nnue/features/half_ka_v2_hm.h), dual 1536-wide feature transformer
+    (both perspectives accumulated), 8 PSQT buckets, 8 LayerStacks
+    sub-networks chosen by material count, head = Affine 1536->16 ->
+    SqrClippedReLU+ClippedReLU concat (32) -> 32 -> 1 (nnue_architecture.h:
+    TransformedFeatureDimensions=1536, PSQTBuckets=8, LayerStacks=8).
+    Inference port into src/nnue.rs (dual accumulators, king-bucket
+    feature indexing, PSQT, stack selection) + matching quantized
+    training in src/train.rs. Reference source: tools/stockfish_src (sf_16).
+    DIFFICULTY TIERS:
+    - Tier A (architecture port, scaled): FT 512-1536 dual + king buckets
+      + PSQT/stacks, trained SUPERVISED on existing corpus (~25M rows:
+      test80 8M + lich2018 3.5M + chessmont_sf 1.2M + deep_elite 1.2M +
+      gensfen_relabel_full 3M SF13). Rust CPU trainer (3 threads) makes
+      this days-per-epoch at 100M+ positions; GPU/PyTorch trainer is the
+      realistic path for Tier B+. Mandatory speed-tax measurement
+      (STAGE16 method): dual FT updates are the known tax (H512 already
+      +33% per-node cost vs H256); acceptance needs SPRT @20ms AND
+      @100ms non-negative (both-TC rule) - width that only wins at
+      fixed depth is a reject (W-series lesson).
+    - Tier B (data flywheel): self-play generation with RookChess
+      (rookmatch2 ~950 rec/s/worker measured F33) -> positions+evals+
+      results, train on results-blended target (SF recipe). 100M
+      positions ~ hours-days of generation; SF16 relabelling at
+      ~93 pos/s = 12 days/100M is the bottleneck - use self labels.
+    - Tier C (SF parity): NOT attempted. SF nets train on billions of
+      self-play positions on GPU clusters over months; on a 4-core
+      Ryzen 3 this is not a matter of weeks. Rook Elite goal = close
+      the architecture gap at our compute scale, measure honestly.
+    Acceptance: bench nodes@depth + speed probe first (kill early if
+    per-node cost >+60% vs RKNUE9 without eval-agreement gain), then
+    SPRT vs RKNUE9 (fresh seed + 100ms) per LINEAGE promotion rule.
+    Expected gain if Tier A lands: +20-60 Elo (SF15->SF16 net jump was
+    ~90 at their scale; our data/compute fraction is far smaller).
