@@ -10,6 +10,15 @@
 //!
 //! `nnue.bin` is loaded from the working directory, from the directory of the
 //! executable, or from `ROOK_NNUE`. If it is missing, the classical eval is used.
+//!
+//! ## RKE5 Architecture (Tier A)
+//! Dual-perspective HalfKA variant based on SF19's architecture:
+//! - Accumulator width H = 512 per side (1024 total, concatenated)
+//! - L2 = 32, L3 = 32 (64-node concat head)
+//! - 11 king buckets (SF19 uses 10; we keep 11 for 64-file variant)
+//! - Features: HalfKA + K32H3 PSQT + layer stacks
+//!
+//! Current architecture (RKNUE9) remains default for backward compatibility.
 
 use chess::{Board, ChessMove, Color, Piece, Square};
 use std::fs::File;
@@ -17,8 +26,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-/// Accumulator width per perspective. Stockfish-style pairwise product: the two halves
-/// of each accumulator are clipped and multiplied, so each side feeds H/2 inputs to L1.
+/// Current architecture: RKNUE9 (H=256, L2=32, L3=16, 11 buckets).
 pub const H: usize = 256;
 pub const L1IN: usize = H;
 pub const L2: usize = 32;
@@ -50,6 +58,7 @@ pub struct Acc {
 }
 
 impl Acc {
+    pub const Zero_RKE5: Self = unsafe { std::mem::zeroed() };
     pub const ZERO: Self = Self { white: [0; H], black: [0; H], psq_w: [0; OB], psq_b: [0; OB] };
 }
 

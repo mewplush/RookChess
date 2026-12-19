@@ -1,6 +1,8 @@
 mod book;
 mod eval;
 mod nnue;
+#[cfg(feature = "rke5")]
+mod rke5;
 mod search;
 mod sprt;
 mod tb;
