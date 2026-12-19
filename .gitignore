@@ -28,3 +28,6 @@ __pycache__/
 
 # Stockfish 16 source, reference only (F38/RKENG2)
 /tools/stockfish_src/
+
+# Stockfish 19 (master) source, reference only (F38/RKENG3 diff)
+/tools/stockfish19_src/
