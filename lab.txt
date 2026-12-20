@@ -1407,6 +1407,34 @@ PHASE 2 STATUS 2026-12-19 (Rust trainer, src/train_rke5.rs):
     kill line is +60% at equal agreement - see screen gate).
   - WTA: trainer runs + exports load in-engine. Determinism re-check
     (seed7 retrain bit-identical) + screen/SPRT gates in Phase 3 below.
+PHASE 3 STATUS 2026-12-20 (first nets + gates; REJECTED at SPRT gate):
+  - v1 oldpos-only 2ep: screen 42.5%/MAE93, SPRT@20ms -609 (H0, 120g).
+    Cause: bucket0 = 0.7% of rows (endgames untrained, KQvK ~0cp).
+  - v2 positions-only 32M: COLLAPSED to PSQT-only (dead head, corr 0.17).
+    positions.tsv cp labels far noisier (cp~material corr 0.41 vs 0.74).
+  - v3 oldpos+positions interleaved 24M: screen 41.0%/MAE99.8,
+    SPRT@20ms -759 (H0). Material scale compressed ~5x (Q~146cp).
+  - v4 CHAMPION RECIPE (mix: oldposv8 + t80@8M + lich2018_eval +
+    chessmont_sf; category sampling mat12%/draw35%; factorized shared
+    FT + material-initialized shared PSQT; 2ep lr5e-4): val80k MAE119.3
+    sign15 .8152; quant gap max21.3cp; screen 42.8%/MAE63.3 (champ
+    59.0%/51.2); bench d10 339k nps vs RKNUE9 ~412k.
+    SPRT@20ms -527 (H0, 120g); fixed-depth8 -366 (H0). Middlegame
+    material deltas still compressed (Q~708 R~322 B~190 N~170 P~45cp
+    vs champion probe Q955 R549); sparse endgames worse (KRvK 177).
+  - VERDICT: kill criterion met (<-300 Elo). Data recipe transfer alone
+    does not close the gap at this architecture/trainer: static MAE is
+    close (63 vs 51) but best-move agreement (42.8 vs 59.0) and val
+    sign15 (.815 mixed vs RKNUE9 .902 on oldpos) show the eval is
+    tactically much weaker; ~160 Elo of the movetime gap is speed/
+    pruning interaction, the rest is eval quality. @100ms gate not run
+    (both-TC promotion already excluded at @20ms).
+  - WTA: written rejection with failing gates named (SPRT@20ms +
+    depth8) - Phase 3 deliverable met as a measurement, Tier A NOT
+    promoted. Options before any v5: (a) per-bucket head capacity
+    (RKNUE9-style L2 per bucket on pairwise FT), (b) 4-6 epochs +
+    val-sign15>=.90-on-oldpos gate before SPRT, (c) shelve RKE5 and
+    port sampling/factorization lessons into the RKNUE9 track.
 ================================================================================
 SHAKEYENGINE - ALPHAZERO-STYLE SELF-PLAY NN (LAST PRIORITY, added 2026-12-19)
 ================================================================================

@@ -109,7 +109,8 @@ def get_reference(fens, cache, ref_depth, workers):
 def default_engines(only=None):
     nets = [("champion_RKNUE8", ROOT / "engines" / "mix_3src_t80_lr4"),
             ("rke5_v1", ROOT / "engines" / "rke5_v1"),
-            ("rke5_v3", ROOT / "engines" / "rke5_v3")]
+            ("rke5_v3", ROOT / "engines" / "rke5_v3"),
+            ("rke5_v4", ROOT / "engines" / "rke5_v4")]
     for name in KEEP:
         d = ROOT / "engines" / name
         if (d / "nnue.bin").exists():
