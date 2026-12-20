@@ -1,7 +1,6 @@
 mod book;
 mod eval;
 mod nnue;
-#[cfg(feature = "rke5")]
 mod rke5;
 mod search;
 mod sprt;
@@ -280,6 +279,77 @@ fn main() {
         Some("sprt") => { std::process::exit(sprt::run(&args[1..])); }
         Some("train") => { train::train(&args[1..]); return; }
         Some("evalnet") => { train::evalnet(&args[1..]); return; }
+        // `rke5feats <fenfile>`: sorted feature lists per FEN, for cross-checking
+        // the Python feature extractor against src/rke5.rs.
+        Some("rke5feats") => {
+            use std::io::Write;
+            use std::str::FromStr;
+            let path = args.get(1).cloned().unwrap_or_else(|| "-".to_string());
+            let mut out = std::io::BufWriter::new(std::io::stdout());
+            let emit = |out: &mut std::io::BufWriter<std::io::Stdout>, fen: &str| {
+                let Ok(b) = chess::Board::from_str(fen) else { return };
+                let (w, bk, bucket, sw) = rke5::debug_features(&b);
+                let _ = write!(out, "{} {} {} ", bucket, if sw { 1 } else { 0 }, w.len());
+                for x in w { let _ = write!(out, "{x} "); }
+                let _ = write!(out, "{} ", bk.len());
+                for x in bk { let _ = write!(out, "{x} "); }
+                let _ = writeln!(out);
+            };
+            if path == "-" {
+                use std::io::BufRead;
+                let stdin = std::io::stdin();
+                let lock = stdin.lock();
+                for line in lock.lines() {
+                    let Ok(line) = line else { break };
+                    let fen = line.trim();
+                    if fen.is_empty() { continue; }
+                    let _ = emit(&mut out, fen);
+                }
+            } else {
+                let text = std::fs::read_to_string(&path).unwrap_or_default();
+                for line in text.lines() {
+                    let fen = line.trim();
+                    if fen.is_empty() { continue; }
+                    let _ = emit(&mut out, fen);
+                }
+            }
+            let _ = out.flush();
+            return;
+        }
+        // `rke5eval <net> <fenfile>`: raw white-POV evals of an RKE5 net, one
+        // per line, for trainer/float cross-checks (no search, no taper).
+        Some("rke5eval") => {
+            use std::io::Write;
+            let net_path = args.get(1).cloned().unwrap_or_else(|| "nnue.bin".to_string());
+            let fen_path = args.get(2).cloned().unwrap_or_else(|| "-".to_string());
+            let net = rke5::Network::load(&std::path::PathBuf::from(&net_path))
+                .unwrap_or_else(|e| { eprintln!("rke5eval: cannot load {net_path}: {e}"); std::process::exit(1) });
+            if fen_path == "-" {
+                use std::io::{BufRead, Write as _};
+                let stdin = std::io::stdin();
+                let mut lock = stdin.lock();
+                let mut line = String::new();
+                loop {
+                    line.clear();
+                    if lock.read_line(&mut line).unwrap_or(0) == 0 { break; }
+                    let fen = line.trim();
+                    if fen.is_empty() { continue; }
+                    let Ok(b) = chess::Board::from_str(fen) else { continue };
+                    let acc = net.refresh(&b);
+                    let cp = net.cp_white(&acc, b.side_to_move(), rke5::out_bucket(&b));
+                    let _ = writeln!(std::io::stdout(), "{cp}");
+                }
+            } else {
+                match rke5::eval_white_fens(&net, &std::path::PathBuf::from(&fen_path)) {
+                    Ok(v) => {
+                        let mut out = std::io::BufWriter::new(std::io::stdout());
+                        for cp in v { let _ = writeln!(out, "{cp}"); }
+                    }
+                    Err(e) => { eprintln!("rke5eval: {e}"); std::process::exit(1); }
+                }
+            }
+            return;
+        }
         // `rookchess perft <depth> [fen]`
         Some("perft") => {
             let depth = args.get(1).and_then(|x| x.parse().ok()).unwrap_or(4);

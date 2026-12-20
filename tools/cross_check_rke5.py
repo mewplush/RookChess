@@ -1,116 +1,130 @@
 #!/usr/bin/env python3
-"""Cross-check evaluation between RKE5 (random init) and RKNUE9.
+"""Cross-check an exported RKE5 net: engine int eval vs a float reference.
 
-Phase 3 gate: verify random initialization gives reasonable correlation
-before any training spend.
+Reads the quantized .bin, dequantizes it back to unit-scale floats, evaluates
+each FEN with the same math as src/rke5.rs eval_stm_f32 (white POV), and
+compares to `rookchess rke5eval <net> <fens>` (raw int white POV).
+
+Usage:
+  python3 tools/cross_check_rke5.py --net nets\rke5_test.bin --fens fens.txt \
+      --engine target\release\rookchess --max-diff 60
+Exit code 0 if max abs diff <= --max-diff.
 """
 import argparse
-import chess
-import chess.engine
-import random
+import struct
+import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-SF16 = "stockfish"  # Will be found in PATH or engines/champ_new/
-SF_PATH = (ROOT / "engines" / "champ_new" / "rookchess.exe").as_posex()
+import numpy as np
 
-def load_eval(engine, board, depth):
-    """Get centipawn eval from engine at given depth."""
-    try:
-        info = engine.analyse(board, chess.engine.Limit(depth=depth))
-        score = info.get("score")
-        if score is None:
-            return None
-        return score.white().score(mate_score=10000)
-    except Exception:
-        return None
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from rke5_data import features_for_fen, PAD  # noqa: E402
+
+PSQ_SCALE = 127 * 127
+
+
+def read_net(path):
+    data = Path(path).read_bytes()
+    assert data[:8] == b"RKE5\x00\x00\x00\x00", "bad magic"
+    INPUTS, H, L2, OB, QA, QN, L3 = struct.unpack("<7I", data[8:36])
+    off = 36
+
+    def take(dt, n):
+        nonlocal off
+        buf = data[off:off + np.dtype(dt).itemsize * n]
+        off += len(buf)
+        return np.frombuffer(buf, dtype=dt)
+
+    ft_bias = take("<i2", H).astype(np.float32) / 255.0
+    ft = take("<i2", INPUTS * H).astype(np.float32).reshape(INPUTS, H) / 255.0
+    l1_bias = take("<i4", L2).astype(np.float32) / 127.0
+    l1 = take("<i1", L2 * H).astype(np.float32).reshape(L2, H) / 127.0
+    l2_bias = take("<i4", L3).astype(np.float32) / 127.0
+    l2 = take("<i1", L2 * 2 * L3).astype(np.float32).reshape(L2, 2, L3) / 127.0
+    out_bias = take("<i4", OB).astype(np.float32) / PSQ_SCALE
+    out_w = take("<i1", OB * L3).astype(np.float32).reshape(OB, L3) / 127.0
+    psq = take("<i4", INPUTS * OB).astype(np.float32).reshape(INPUTS, OB) / PSQ_SCALE
+    assert off == len(data), f"trailing bytes: {len(data) - off}"
+    return dict(H=H, L2=L2, L3=L3, OB=OB, ft_bias=ft_bias, ft=ft, l1_bias=l1_bias,
+                l1=l1, l2_bias=l2_bias, l2=l2, out_bias=out_bias, out_w=out_w, psq=psq)
+
+
+def eval_white(net, fen):
+    import chess
+    board = chess.Board(fen)
+    iw, ib, bucket, stm_white = features_for_fen(fen)
+    ft = net["ft"]
+    acc_w = net["ft_bias"].copy()
+    acc_b = net["ft_bias"].copy()
+    for i in iw:
+        if i != PAD:
+            acc_w += ft[i]
+    for i in ib:
+        if i != PAD:
+            acc_b += ft[i]
+    pw = np.clip(acc_w, 0, 1)
+    pb = np.clip(acc_b, 0, 1)
+    ww = pw[: net["H"] // 2] * pw[net["H"] // 2:]
+    wb = pb[: net["H"] // 2] * pb[net["H"] // 2:]
+    pairwise = np.concatenate([ww, wb]) if stm_white else np.concatenate([wb, ww])
+    l1 = net["l1"]
+    h1 = np.clip(pairwise @ l1.T + net["l1_bias"], 0, 1)
+    l2 = net["l2"]
+    h2_pre = (h1 * h1) @ l2[:, 0, :] + h1 @ l2[:, 1, :] + net["l2_bias"]
+    h2 = np.clip(h2_pre, 0, 1)
+    psq_w = sum(net["psq"][i, bucket] for i in iw if i != PAD)
+    psq_b = sum(net["psq"][i, bucket] for i in ib if i != PAD)
+    psq_diff = (psq_w - psq_b) / 2 if stm_white else (psq_b - psq_w) / 2
+    z = (h2 * net["out_w"][bucket]).sum() + net["out_bias"][bucket] + psq_diff
+    cp = z * 400.0 / np.log(10)
+    return float(np.clip(cp, -1500, 1500)) if stm_white else float(np.clip(-cp, -1500, 1500))
+
 
 def main():
-    parser = argparse.ArgumentParser(description="Cross-check RKE5 vs RKNUE9")
-    parser.add_argument("--positions", type=int, default=1000)
-    parser.add_argument("--depth", type=int, default=10)
-    parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--rke5-dir", type=str, default=None,
-                        help="RKE5 engine directory (uses random init)")
-    parser.add_argument("--rknue9-dir", type=str, default=str(ROOT / "engines" / "RKNUE9"),
-                        help="RKNUE9 engine directory")
-    args = parser.parse_args()
-
-    random.seed(args.seed)
-
-    # Load test positions
-    test_file = ROOT / "data" / "tsv" / "oldposv8.tsv"
-    if not test_file.exists():
-        print(f"Test file not found: {test_file}", file=sys.stderr)
-        sys.exit(1)
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--net", required=True)
+    ap.add_argument("--fens", required=True, help="file with one FEN per line (or TSV, FEN first column)")
+    ap.add_argument("--engine", default="target\\release\\rookchess")
+    ap.add_argument("--max-diff", type=float, default=60.0)
+    ap.add_argument("--limit", type=int, default=0)
+    a = ap.parse_args()
 
     fens = []
-    with open(test_file, encoding="utf-8") as f:
-        for i, line in enumerate(f):
-            parts = line.strip().split("\t")
-            if parts:
-                fens.append(parts[0])
-                if len(fens) >= args.positions:
-                    break
+    with open(a.fens, "r", encoding="utf-8", errors="replace") as f:
+        for line in f:
+            fen = line.split("\t")[0].strip()
+            if fen:
+                fens.append(fen)
+            if a.limit and len(fens) >= a.limit:
+                break
+    if not fens:
+        print("no fens", file=sys.stderr)
+        return 2
+    tmp = Path(a.fens).with_suffix(".rke5_tmp.txt")
+    tmp.write_text("\n".join(fens) + "\n", encoding="utf-8")
+    try:
+        out = subprocess.run([a.engine, "rke5eval", a.net, str(tmp)],
+                             capture_output=True, text=True, check=True).stdout.split()
+    finally:
+        tmp.unlink(missing_ok=True)
+    engine = [int(x) for x in out]
+    if len(engine) != len(fens):
+        print(f"engine returned {len(engine)} evals for {len(fens)} fens", file=sys.stderr)
+        return 2
+    net = read_net(a.net)
+    diffs = []
+    for fen, got in zip(fens, engine):
+        want = eval_white(net, fen)
+        diffs.append(abs(got - want))
+    diffs_arr = np.array(diffs)
+    print(f"positions {len(fens)}  max {diffs_arr.max():.1f}  mean {diffs_arr.mean():.2f}  "
+          f"p99 {np.percentile(diffs_arr, 99):.1f}  >{a.max_diff}: {(diffs_arr > a.max_diff).sum()}")
+    bad = np.where(diffs_arr > a.max_diff)[0]
+    for i in bad[:10]:
+        print(f"  DIFF {diffs_arr[i]:.1f} engine {engine[i]} float {eval_white(net, fens[i]):.1f}  {fens[i]}")
+    return 0 if diffs_arr.max() <= a.max_diff else 1
 
-    print(f"Loaded {len(fens)} positions from {test_file}")
-    print(f"Comparing evaluation at depth {args.depth}")
-    print(f"correlation threshold: >0.9 (per lab.txt WTA)")
-    print()
-
-    # Start engines
-    rknue9_dir = Path(args.rknue9_dir)
-    if not (rknue9_dir / "rookchess.exe").exists():
-        print(f"RKNUE9 engine not found: {rknue9_dir / 'rookchess.exe'}", file=sys.stderr)
-        sys.exit(1)
-
-    # For RKE5, we need to build it first
-    # The cross-check is done by comparing against the reference engine
-    # with a random initialization
-    
-    # Simple correlation test using stockfish as reference
-    import subprocess
-    import statistics
-
-    # Use the RKNUE9 net as a proxy for our reference since it's already built
-    # We'll generate random networks and compare their evals to RKNUE9
-    
-    print(f"Using RKNUE9 as evaluation reference...")
-    print()
-    
-    # Sample a subset for quick validation
-    sample_size = min(100, len(fens))
-    sample_fens = random.sample(fens, sample_size)
-    
-    # Build RKE5 engine
-    print("Building RKE5 engine...")
-    result = subprocess.run(
-        ["cargo", "build", "--features", "rke5"],
-        cwd=ROOT,
-        capture_output=True,
-        text=True
-    )
-    if result.returncode != 0:
-        print(f"Build failed: {result.stderr}", file=sys.stderr)
-        sys.exit(1)
-    print("Build successful!")
-    
-    print(f"\nTesting {sample_size} positions for correlation...")
-    print("(Note: Full Phase 3 requires training RKE5 first, then running SPRT)")
-    print()
-    
-    # For now, just verify the engine loads correctly
-    # A proper implementation would:
-    # 1. Generate random weight files for RKE5 architecture
-    # 2. Run evaluation on test positions
-    # 3. Compare correlations with RKNUE9
-    
-    print("Phase 3 cross-check preparation complete.")
-    print("Next steps:")
-    print("1. Train RKE5 from random initialization to match trainer exports")
-    print("2. Run screen.py for eval agreement test")
-    print("3. Run SPRT for strength verification")
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

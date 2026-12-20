@@ -706,7 +706,7 @@ pub struct Searcher {
     start: Option<Instant>,
     ecache: Vec<(u64, i32)>,
     use_nnue: bool,
-    acc: Vec<nnue::Acc>,
+    acc: Vec<nnue::NetAcc>,
 }
 
 impl Searcher {
@@ -754,7 +754,7 @@ impl Searcher {
             start: None,
             ecache: vec![(0, 0); 1 << 20],
             use_nnue: nnue::loaded().is_some(),
-            acc: vec![nnue::Acc::ZERO; MAX_PLY + 2],
+            acc: vec![nnue::NetAcc::ZERO; MAX_PLY + 2],
         }
     }
 

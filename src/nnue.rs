@@ -26,6 +26,8 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use crate::rke5::{Acc as Rk5Acc, Network as Rk5Network};
+
 /// Current architecture: RKNUE9 (H=256, L2=32, L3=16, 11 buckets).
 pub const H: usize = 256;
 pub const L1IN: usize = H;
@@ -621,7 +623,48 @@ fn read_i32s<const N: usize>(r: &mut impl Read) -> Result<[i32; N], String> {
     Ok(a)
 }
 
-fn load_default() -> Option<Network> {
+/// Loaded NNUE variant: RKNUE4 (current) or RKE5 (Tier A).
+pub enum Net {
+    Rk4(Network),
+    Rk5(Rk5Network),
+}
+
+impl Net {
+    pub fn refresh(&self, board: &Board) -> NetAcc {
+        match self {
+            Net::Rk4(n) => NetAcc::Rk4(n.refresh(board)),
+            Net::Rk5(n) => NetAcc::Rk5(n.refresh(board)),
+        }
+    }
+
+    pub fn update(&self, prev: &NetAcc, before: &Board, after: &Board, mv: ChessMove) -> NetAcc {
+        match (self, prev) {
+            (Net::Rk4(n), NetAcc::Rk4(a)) => NetAcc::Rk4(n.update(a, before, after, mv)),
+            (Net::Rk5(n), NetAcc::Rk5(a)) => NetAcc::Rk5(n.update(a, before, after, mv)),
+            _ => unreachable!("net/acc variant mismatch"),
+        }
+    }
+
+    pub fn cp_white(&self, acc: &NetAcc, stm: Color, bucket: usize) -> i32 {
+        match (self, acc) {
+            (Net::Rk4(n), NetAcc::Rk4(a)) => n.cp_white(a, stm, bucket),
+            (Net::Rk5(n), NetAcc::Rk5(a)) => n.cp_white(a, stm, bucket),
+            _ => unreachable!("net/acc variant mismatch"),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum NetAcc {
+    Rk4(Acc),
+    Rk5(Rk5Acc),
+}
+
+impl NetAcc {
+    pub const ZERO: Self = NetAcc::Rk4(Acc::ZERO);
+}
+
+fn load_default() -> Option<Net> {
     let mut paths = Vec::new();
     if let Ok(p) = std::env::var("ROOK_NNUE") { paths.push(PathBuf::from(p)); }
     paths.push(PathBuf::from("nnue.bin"));
@@ -632,10 +675,18 @@ fn load_default() -> Option<Network> {
     for p in &paths {
         if !p.exists() { continue; }
         tried = true;
+        // Newer format first, then the current RKNUE4 net.
+        match Rk5Network::load(p) {
+            Ok(n) => {
+                eprintln!("NNUE loaded {} (RKE5)", p.display());
+                return Some(Net::Rk5(n));
+            }
+            Err(_) => {}
+        }
         match Network::load(p) {
             Ok(n) => {
-                eprintln!("NNUE loaded {}", p.display());
-                return Some(n);
+                eprintln!("NNUE loaded {} (RKNUE4)", p.display());
+                return Some(Net::Rk4(n));
             }
             Err(e) => eprintln!("NNUE failed to load {}: {e}", p.display()),
         }
@@ -646,9 +697,9 @@ fn load_default() -> Option<Network> {
     None
 }
 
-static NET: OnceLock<Option<Network>> = OnceLock::new();
+static NET: OnceLock<Option<Net>> = OnceLock::new();
 
-pub fn loaded() -> Option<&'static Network> {
+pub fn loaded() -> Option<&'static Net> {
     NET.get_or_init(load_default).as_ref()
 }
 
