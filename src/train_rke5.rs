@@ -94,20 +94,22 @@ impl Model {
             (0..n).map(|_| r.normal(std)).collect()
         };
         let ft = gen(INPUTS * H, 0.05, &mut r);
-        // Pairwise inputs are small and positive (rms ~0.04 at this FT scale),
-        // so L1 needs a larger std than a plain dense layer to reach O(0.3)
-        // pre-activation spread; same reasoning one layer up.
-        let l1 = gen(L1IN * L2, 0.20, &mut r);
-        let l2 = gen(L2 * 2 * L3, 0.30, &mut r);
-        let out_w = gen(OB * L3, 0.30, &mut r);
+        // Centered init: ft_bias 0.5 puts clamped FT activations mostly in
+        // (0,1) (acc std ~0.27 around 0.5), pairwise inputs ~0.25 mean.
+        // Zero biases here caused a dead-ReLU collapse (h1 == 0 everywhere,
+        // head gradients vanish, only PSQT learns). Scales target ~0.3
+        // pre-activation std per layer with biases at 0.25.
+        let l1 = gen(L1IN * L2, 0.05, &mut r);
+        let l2 = gen(L2 * 2 * L3, 0.20, &mut r);
+        let out_w = gen(OB * L3, 0.20, &mut r);
         let psq = gen(INPUTS * OB, 0.05, &mut r);
         Self {
             ft,
-            ft_bias: vec![0.0; H],
+            ft_bias: vec![0.5; H],
             l1,
-            l1_bias: vec![0.0; L2],
+            l1_bias: vec![0.25; L2],
             l2,
-            l2_bias: vec![0.0; L3],
+            l2_bias: vec![0.25; L3],
             out_w,
             out_bias: vec![0.0; OB],
             psq,
@@ -465,8 +467,8 @@ impl Adam {
     }
 }
 
-fn evaluate(m: &Model, rows: &[Row], lam: f32) -> (f32, f32, f32) {
-    let (mut loss, mut mae, mut sign) = (0f32, 0f32, 0f32);
+fn evaluate(m: &Model, rows: &[Row], lam: f32) -> (f32, f32, f32, f32) {
+    let (mut loss, mut mae, mut sign, mut sign15, mut n15) = (0f32, 0f32, 0f32, 0f32, 0f32);
     for row in rows {
         let c = forward(m, row);
         let cp_stm = if row.stm_white { row.cp as f32 } else { -(row.cp as f32) };
@@ -478,35 +480,73 @@ fn evaluate(m: &Model, rows: &[Row], lam: f32) -> (f32, f32, f32) {
         if (pred > 0.0) == (cp_stm > 0.0) {
             sign += 1.0;
         }
+        if cp_stm.abs() >= 15.0 {
+            n15 += 1.0;
+            if (pred > 0.0) == (cp_stm > 0.0) {
+                sign15 += 1.0;
+            }
+        }
     }
     let n = rows.len().max(1) as f32;
-    (loss / n, mae / n, sign / n)
+    (loss / n, mae / n, sign / n, sign15 / n15.max(1.0))
 }
 
-/// Streaming TSV reader over multiple files, one epoch per pass.
+/// Streaming TSV reader over multiple files, one epoch per pass. Files are
+/// interleaved in blocks (512 lines each) so mixed corpora do not arrive as
+/// sequential single-source phases.
 struct EpochReader {
-    files: Vec<PathBuf>,
-    idx: usize,
-    reader: Option<BufReader<File>>,
+    readers: Vec<Option<BufReader<File>>>,
+    done: Vec<bool>,
+    paths: Vec<PathBuf>,
+    cur: usize,
+    turn_left: usize,
     lines_read: usize,
 }
 
 impl EpochReader {
     fn new(files: Vec<PathBuf>) -> Self {
-        Self { files, idx: 0, reader: None, lines_read: 0 }
+        let n = files.len();
+        Self { readers: (0..n).map(|_| None).collect(), done: vec![false; n], paths: files, cur: 0, turn_left: 512, lines_read: 0 }
+    }
+    fn advance(&mut self) -> bool {
+        for _ in 0..self.paths.len() {
+            self.cur = (self.cur + 1) % self.paths.len();
+            self.turn_left = 512;
+            if self.readers[self.cur].is_some() {
+                return true;
+            }
+            if !self.done[self.cur] {
+                if let Ok(f) = File::open(&self.paths[self.cur]) {
+                    self.readers[self.cur] = Some(BufReader::with_capacity(1 << 20, f));
+                    return true;
+                }
+                self.done[self.cur] = true;
+            }
+        }
+        false
     }
     fn next_row(&mut self) -> Option<Row> {
         loop {
-            if self.reader.is_none() {
-                let path = self.files.get(self.idx)?;
-                self.reader = Some(BufReader::with_capacity(1 << 20, File::open(path).ok()?));
-                self.idx += 1;
+            if self.readers[self.cur].is_none() {
+                if !self.advance() {
+                    // Open the first file if nothing is open yet.
+                    let f = File::open(&self.paths[self.cur]).ok()?;
+                    self.readers[self.cur] = Some(BufReader::with_capacity(1 << 20, f));
+                }
             }
             let mut line = String::new();
-            let n = self.reader.as_mut()?.read_line(&mut line).ok()?;
+            let n = self.readers[self.cur].as_mut()?.read_line(&mut line).ok()?;
             if n == 0 {
-                self.reader = None;
+                self.readers[self.cur] = None;
+                self.done[self.cur] = true;
+                if !self.advance() {
+                    return None;
+                }
                 continue;
+            }
+            self.turn_left -= 1;
+            if self.turn_left == 0 {
+                self.advance();
             }
             self.lines_read += 1;
             let mut it = line.trim_end_matches(['\n', '\r']).split('\t');
@@ -519,6 +559,109 @@ impl EpochReader {
             let board = Board::from_str(fen).ok()?;
             return Some(row_from(&board, cp, res));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn loss_only(m: &Model, row: &Row, lam: f32) -> f32 {
+        let c = forward(m, row);
+        let cp_stm = if row.stm_white { row.cp as f32 } else { -(row.cp as f32) };
+        let res_stm = if row.stm_white { row.res } else { 1.0 - row.res };
+        sf_loss_grad(c.z, cp_stm, res_stm, lam).0
+    }
+
+    #[test]
+    fn backward_matches_finite_differences() {
+        let mut model = Model::new(7);
+        let board = Board::from_str("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R b KQkq - 0 1").unwrap();
+        let row = row_from(&board, -120, 0.5);
+        let lam = 0.9f32;
+        let mut g = Grads::new();
+        let (loss0, _) = backward(&model, &row, lam, &mut g);
+        assert!((loss0 - loss_only(&model, &row, lam)).abs() < 1e-6);
+
+        // Deterministic pseudo-random direction over every parameter group.
+        let mut r = Rng(0xdead_beef);
+        let mut next_dir = |r: &mut Rng| r.next_f32() * 2.0 - 1.0;
+        let b = row.bucket as usize;
+        let f0 = row.fw[0] as usize;
+        let f1 = row.fb[1] as usize;
+
+        let (d_ft_bias, d_l1, d_l1_bias, d_l2, d_l2_bias, d_out, d_psq) = (
+            (0..H).map(|_| next_dir(&mut r)).collect::<Vec<f32>>(),
+            (0..L1IN * L2).map(|_| next_dir(&mut r)).collect::<Vec<f32>>(),
+            (0..L2).map(|_| next_dir(&mut r)).collect::<Vec<f32>>(),
+            (0..L2 * 2 * L3).map(|_| next_dir(&mut r)).collect::<Vec<f32>>(),
+            (0..L3).map(|_| next_dir(&mut r)).collect::<Vec<f32>>(),
+            (0..L3).map(|_| next_dir(&mut r)).collect::<Vec<f32>>(),
+            (0..OB).map(|_| next_dir(&mut r)).collect::<Vec<f32>>(),
+        );
+        let d_ft0: Vec<f32> = (0..H).map(|_| next_dir(&mut r)).collect();
+        let d_ft1: Vec<f32> = (0..H).map(|_| next_dir(&mut r)).collect();
+        let d_out_bias = next_dir(&mut r);
+
+        // Analytic directional derivative from accumulated grads.
+        let mut analytic = d_out_bias * g.out_bias[b];
+        for i in 0..H {
+            analytic += d_ft_bias[i] * g.ft_bias[i];
+            analytic += d_ft0[i] * g.ft[f0 * H + i];
+            analytic += d_ft1[i] * g.ft[f1 * H + i];
+        }
+        for i in 0..L1IN * L2 {
+            analytic += d_l1[i] * g.l1[i];
+        }
+        for i in 0..L2 {
+            analytic += d_l1_bias[i] * g.l1_bias[i];
+        }
+        for i in 0..L2 * 2 * L3 {
+            analytic += d_l2[i] * g.l2[i];
+        }
+        for i in 0..L3 {
+            analytic += d_l2_bias[i] * g.l2_bias[i];
+            analytic += d_out[i] * g.out_w[b * L3 + i];
+        }
+        analytic += d_psq[b] * (g.psq[f0 * OB + b] + g.psq[f1 * OB + b]);
+
+        // Numeric directional derivative (central difference).
+        let eps = 0.002f32;
+        let apply = |m: &mut Model, s: f32| {
+            for i in 0..H {
+                m.ft_bias[i] += s * d_ft_bias[i];
+                m.ft[f0 * H + i] += s * d_ft0[i];
+                m.ft[f1 * H + i] += s * d_ft1[i];
+            }
+            for i in 0..L1IN * L2 {
+                m.l1[i] += s * d_l1[i];
+            }
+            for i in 0..L2 {
+                m.l1_bias[i] += s * d_l1_bias[i];
+            }
+            for i in 0..L2 * 2 * L3 {
+                m.l2[i] += s * d_l2[i];
+            }
+            for i in 0..L3 {
+                m.l2_bias[i] += s * d_l2_bias[i];
+                m.out_w[b * L3 + i] += s * d_out[i];
+            }
+            m.out_bias[b] += s * d_out_bias;
+            m.psq[f0 * OB + b] += s * d_psq[b];
+            m.psq[f1 * OB + b] += s * d_psq[b];
+        };
+        apply(&mut model, eps);
+        let lp = loss_only(&model, &row, lam);
+        apply(&mut model, -2.0 * eps);
+        let lm = loss_only(&model, &row, lam);
+        apply(&mut model, eps);
+        let numeric = (lp - lm) / (2.0 * eps);
+
+        let tol = 0.15 * analytic.abs().max(numeric.abs()) + 1e-5;
+        assert!(
+            (analytic - numeric).abs() <= tol,
+            "directional deriv mismatch: analytic {analytic} vs numeric {numeric} (tol {tol})"
+        );
     }
 }
 
@@ -674,8 +817,8 @@ pub fn train(args: &[String]) {
         println!("epoch {epoch} done: {seen_epoch} rows, {} steps, {:.0} pos/s",
                  adam.step, total_seen as f64 / t0.elapsed().as_secs_f64().max(1e-9));
         if !val_rows.is_empty() {
-            let (vl, vm, vs) = evaluate(&model, &val_rows, lam);
-            println!("  val ({} rows) loss {vl:.5} mae {vm:.1}cp sign {vs:.4}", val_rows.len());
+            let (vl, vm, vs, vs15) = evaluate(&model, &val_rows, lam);
+            println!("  val ({} rows) loss {vl:.5} mae {vm:.1}cp sign {vs:.4} sign15 {vs15:.4}", val_rows.len());
         }
     }
 
