@@ -1408,3 +1408,72 @@ PHASE 2 STATUS 2026-12-19 (Rust trainer, src/train_rke5.rs):
   - WTA: trainer runs + exports load in-engine. Determinism re-check
     (seed7 retrain bit-identical) + screen/SPRT gates in Phase 3 below.
 ================================================================================
+SHAKEYENGINE - ALPHAZERO-STYLE SELF-PLAY NN (LAST PRIORITY, added 2026-12-19)
+================================================================================
+Status: LAST priority in this lab. Nothing here starts until every item
+above it is done AND the entry gate below is met. This is the moonshot
+folder, not a plan commitment.
+
+ENTRY GATE (all required before S0):
+  - RookChessBot >= 2800 on lichess in BOTH blitz and rapid, RD < 50 in
+    both (not provisional, not a peak snapshot).
+  - RKE5 Tier A promoted under the both-TC SPRT rule (Phase 3 WTA).
+  - A GPU trainer path exists (Phase 5 decision made; CPU-only Rust
+    trainer cannot carry the iteration count this needs).
+Snapshot at entry-writing time (2026-12-19, lichess API): rapid 2655
+(121g RD48), bullet 2625 (63g RD56), blitz 2595 (300g RD46). So ~150-200
+Elo of conventional NNUE/search work stands between here and S0.
+
+CONCEPT: AlphaZero-style, NOT NNUE-style. A policy+value network trained
+purely by self-play reinforcement learning (game outcomes only, no SF
+labels, no human games), used inside MCTS. This is a different species
+from everything above: RookChess-the-bot is an alpha-beta NNUE engine;
+ShakeyEngine would be a from-scratch RL experiment that shares only the
+move generator and the lessons. Existing engine code is NOT reused as
+the player (at most as a sparring/labeling opponent for gates).
+
+Why this is last: AZ needed ~5,000 TPU-equivalents for generation.
+Lc0 showed volunteers + GPUs can approximate it over months. On one
+Ryzen box it is a multi-month background project at best, and the
+fine-tune analog already failed here (F37: gensfen stage-2 fine-tune
+-49 Elo; the NNUE flywheel in Phase 4 is the affordable version).
+ShakeyEngine is justified only as a research toy AFTER the conventional
+engine stops being the bottleneck - if 2800 is reached, steal the
+compute for it; if not, it stays a lab entry.
+
+S0 - MCTS + POLICY/VALUE SKELETON (no learning yet):
+  - PUCT MCTS in Rust over chess crate move gen, batchedNN inference
+    interface (policy logits per legal move + value in [-1,1]).
+  - Random-init net as a sanity oracle: MCTS must be legal, complete
+    games, and not crash at 10k sims/move.
+  WTA: MCTS plays 100 full games vs itself at fixed sims with zero
+  illegal-move/crash events; sims/sec measured and recorded.
+
+S1 - FIRST SELF-PLAY LOOP (Lc0-style, small):
+  - Self-play generation with temperature/root noise, records =
+    (position, MCTS visit distribution, game result), dedup by hash.
+  - Train policy+value on outcomes ONLY (value MSE + policy cross-entropy
+    to visit counts), starting from random init.
+  - Iterate: generation with the newest net, periodic SPRT between
+    successive checkpoints (the net must beat its parent to advance).
+  WTA: >= 1M self-play positions generated+deduped at measured pos/s,
+  AND a checkpoint-vs-parent SPRT verdict (promote or reject counts).
+
+S2 - SCALE OR STOP:
+  - Assess honestly: if S1 Elo/hour-of-compute cannot plausibly reach
+    conventional-engine strength within a stated budget (e.g. 30 days
+    wall-clock on available hardware), STOP and write the rejection
+    with numbers. Continuing because it is fun is allowed only with
+    eyes open and recorded as such.
+  WTA: a written go/no-go with measured Elo-vs-compute slope from S1.
+
+S3 - ONLY IF S2 SAYS GO: distributed generation (volunteer machines /
+botnet of the user's own PCs), GPU training loop, long run measured in
+months. Target: first SPRT vs RookChessBot-class alpha-beta NNUE.
+  WTA: SPRT verdict vs the conventional engine at matched time/move,
+promote or reject - same honesty rule as every other lab entry.
+
+Name origin: "Shakey" - the bot that starts from zero shaking, no SF
+labels, no human games, learns chess by playing itself. If it ever
+beats its parent engine, the name will have been earned.
+================================================================================
