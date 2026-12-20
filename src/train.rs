@@ -655,7 +655,7 @@ fn sf_win_prob(cp: f32, offset: f32, scaling: f32) -> f32 {
 /// Stockfish loss and its gradient with respect to the raw logit `z`
 /// (`scorenet = z * 400 / ln 10`). Returns `(loss, dz)` so `backward` can feed
 /// `dz` into the same layer backprop it already uses.
-fn sf_loss_grad(z: f32, cp_stm: f32, res_stm: f32, lambda: f32) -> (f32, f32) {
+pub(crate) fn sf_loss_grad(z: f32, cp_stm: f32, res_stm: f32, lambda: f32) -> (f32, f32) {
     let k = 400.0 / std::f32::consts::LN_10;
     let scorenet = z * k;
     let qf = sf_win_prob(scorenet, SF_IN_OFFSET, SF_IN_SCALING);

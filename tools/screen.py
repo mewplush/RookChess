@@ -107,7 +107,8 @@ def get_reference(fens, cache, ref_depth, workers):
 
 
 def default_engines(only=None):
-    nets = [("champion_RKNUE8", ROOT / "engines" / "mix_3src_t80_lr4")]
+    nets = [("champion_RKNUE8", ROOT / "engines" / "mix_3src_t80_lr4"),
+            ("rke5_v1", ROOT / "engines" / "rke5_v1")]
     for name in KEEP:
         d = ROOT / "engines" / name
         if (d / "rookchess.exe").exists() and (d / "nnue.bin").exists():

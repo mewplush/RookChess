@@ -4,6 +4,7 @@ mod nnue;
 mod rke5;
 mod search;
 mod sprt;
+mod train_rke5;
 mod tb;
 mod train;
 mod values;
@@ -278,6 +279,7 @@ fn main() {
         // `rookchess sprt --base <old engine> --openings <file> ...` plays a match and runs an SPRT.
         Some("sprt") => { std::process::exit(sprt::run(&args[1..])); }
         Some("train") => { train::train(&args[1..]); return; }
+        Some("trainrke5") => { train_rke5::train(&args[1..]); return; }
         Some("evalnet") => { train::evalnet(&args[1..]); return; }
         // `rke5feats <fenfile>`: sorted feature lists per FEN, for cross-checking
         // the Python feature extractor against src/rke5.rs.
