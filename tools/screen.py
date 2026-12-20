@@ -111,7 +111,7 @@ def default_engines(only=None):
             ("rke5_v1", ROOT / "engines" / "rke5_v1")]
     for name in KEEP:
         d = ROOT / "engines" / name
-        if (d / "rookchess.exe").exists() and (d / "nnue.bin").exists():
+        if (d / "nnue.bin").exists():
             nets.append((name, d))
     if only:
         keep = set(only.split(","))
@@ -143,8 +143,11 @@ def main():
     engines = default_engines(args.only)
     print(f"{'engine':28s} {'agree%':>7s} {'MAE':>7s} {'median':>7s} {'n':>5s}", flush=True)
     results = []
+    # One central executable for all engine dirs (net loads from cwd);
+    # per-dir exe copies were deleted 2026-12-19 to save disk.
+    central = ROOT / "engines" / "_central" / "rookchess.exe"
     for name, folder in engines:
-        exe = str(folder / "rookchess.exe")
+        exe = str(central if central.exists() else folder / "rookchess.exe")
         with Pool(args.workers, initializer=init_engine, initargs=((exe, str(folder), args.depth),)) as pool:
             out = pool.map(analyse, ref_fens)
         agree = n = 0
