@@ -1381,11 +1381,30 @@ DeepWiki page itself blocked the fetcher, upstream repo used instead):
   (adapted to RKE5 arch) is the realistic path IF a GPU >=8GB VRAM is
   available; on CPU-only this machine the Rust trainer at 25M corpus
   is the ceiling and SF19-scale training is out of reach (see F39).
-PHASE 1 STATUS 2026-12-19 15:45:
-  - rke5.rs module fully implemented with H=512, L2=16, L3=32.
-  - Architecture: pairwise FT -> L1(1024x16, i8) -> L2(30x32, i8) -> Output(8 buckets).
-  - All tests pass: incremental update, castling, en passant, promotion, save/load roundtrip, symmetric eval.
-  - Build passes with --features rke5 (cargo build 2.3s).
-  - WTA: IMPLEMENTED - cross-check eval gate needed before training.
-  Next: cross-check gate vs RKNUE9 (verify eval alignment at random init), bench+perft validation.
+PHASE 1 STATUS 2026-12-19 (fixed + gated):
+  - rke5.rs rewritten correctly: H=512, L1=16 (neuron-major), L2=32 via
+    SCReLU+ClippedReLU concat, OB=8. Real incremental update (king move
+    rebuilds that perspective). Bugs found+fixed in the first draft: L2
+    clipped weight index (base+1 -> base+L3), L2 bias added before shift
+    (127x too small), FT bias now seeded in refresh, cp_white negates STM.
+  - Net enum integrated into search (RKNUE4/RKE5 dispatch by file magic).
+  - Gates: 10/10 unit tests (incl. randomized quantize==float, tol 25cp);
+    Rust<->Python features identical; int-vs-float cross-check on random
+    net max 2.6cp/1000 pos; perft4 197281, perft5 kiwipete 193690690;
+    bench d10 searches fine (random net 351k nps vs RKNUE9 386k).
+  - WTA: PASSED (quantize round-trip + feature cross-check + perft/bench).
+PHASE 2 STATUS 2026-12-19 (Rust trainer, src/train_rke5.rs):
+  - CPU trainer `rookchess trainrke5`: sparse-FT Adam (per-row steps),
+    SF loss via train::sf_loss_grad, cosine LR + 200-step warmup,
+    seed-deterministic, exports via rke5::quantize. ~35k pos/s.
+  - Scales: FT init 0.05, L1 0.20, L2 0.30, out 0.30 (pairwise inputs are
+    small/positive; dense-layer inits starve the head).
+  - v1 run: oldposv8 8.17M + lichess/lichess2 (~0.27M), 2 epochs,
+    batch 4096, lr 1e-3, lambda 0.9, seed 7 -> nets/rke5_v1.bin.
+    Val (80k held-out): loss 0.00886, MAE 183.7cp, sign 0.7887.
+  - Quantization gap on trained net: max 23.9cp, mean 5.5cp /1000 pos.
+  - Bench d10 trained: 292k nps vs RKNUE9 412k (~29% slower/node; lab
+    kill line is +60% at equal agreement - see screen gate).
+  - WTA: trainer runs + exports load in-engine. Determinism re-check
+    (seed7 retrain bit-identical) + screen/SPRT gates in Phase 3 below.
 ================================================================================

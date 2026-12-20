@@ -220,6 +220,27 @@ pub(crate) fn quantize(
     })
 }
 
+impl Network {
+    /// Dequantize to unit-scale floats, in `quantize` argument order:
+    /// (ft, ft_bias, l1, l1_bias, l2, l2_bias, out_w, out_bias, psq).
+    pub fn dequantize(&self) -> (Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>) {
+        let d = |v: &[i16], s: f32| v.iter().map(|&x| x as f32 / s).collect::<Vec<f32>>();
+        let d8 = |v: &[i8], s: f32| v.iter().map(|&x| x as f32 / s).collect::<Vec<f32>>();
+        let d32 = |v: &[i32], s: f32| v.iter().map(|&x| x as f32 / s).collect::<Vec<f32>>();
+        (
+            d(&self.ft, QA_SCALE as f32),
+            d(&self.ft_bias, QA_SCALE as f32),
+            d8(&self.l1, QN_SCALE as f32),
+            d32(&self.l1_bias, QN_SCALE as f32),
+            d8(&self.l2, QN_SCALE as f32),
+            d32(&self.l2_bias, QN_SCALE as f32),
+            d8(&self.out, QN_SCALE as f32),
+            d32(&self.out_bias, PSQ_SCALE as f32),
+            d32(&self.psqt, PSQ_SCALE as f32),
+        )
+    }
+}
+
 pub fn out_bucket(board: &Board) -> usize {
     ((board.combined().popcnt() as usize).saturating_sub(2) / 4).min(OB - 1)
 }

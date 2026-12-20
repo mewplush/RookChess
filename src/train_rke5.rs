@@ -534,6 +534,7 @@ pub fn train(args: &[String]) {
     let mut limit = 0usize;
     let mut val_cap = 20000usize;
     let mut log_every = 100u64;
+    let mut init_path: Option<PathBuf> = None;
 
     let mut i = 0;
     while i < args.len() {
@@ -566,6 +567,8 @@ pub fn train(args: &[String]) {
             limit = v.parse().unwrap_or(limit);
         } else if let Some(v) = flag("--val", &mut i) {
             val_cap = v.parse().unwrap_or(val_cap);
+        } else if let Some(v) = flag("--init", &mut i) {
+            init_path = Some(PathBuf::from(v));
         } else if let Some(v) = flag("--log-every", &mut i) {
             log_every = v.parse().unwrap_or(log_every);
         } else if a.starts_with("--") {
@@ -581,6 +584,20 @@ pub fn train(args: &[String]) {
     }
 
     let mut model = Model::new(seed);
+    if let Some(path) = &init_path {
+        let net = rke5::Network::load(path).unwrap_or_else(|e| panic!("--init {}: {e}", path.display()));
+        let (ft, ft_bias, l1, l1_bias, l2, l2_bias, out_w, out_bias, psq) = net.dequantize();
+        model.ft = ft;
+        model.ft_bias = ft_bias;
+        model.l1 = l1;
+        model.l1_bias = l1_bias;
+        model.l2 = l2;
+        model.l2_bias = l2_bias;
+        model.out_w = out_w;
+        model.out_bias = out_bias;
+        model.psq = psq;
+        println!("warm-started from {}", path.display());
+    }
     let mut grads = Grads::new();
     let mut adam = Adam::new();
     let mut rng = Rng(seed.wrapping_mul(0x2545_f491_4f6c_dd1d) | 1);
@@ -592,9 +609,19 @@ pub fn train(args: &[String]) {
     let mut loss_n = 0f32;
 
     for epoch in 0..epochs {
-        // Cosine decay across epochs (per-step warmup is applied in train_batch).
+        // With --limit the step count is known up front, so train_batch applies
+        // a per-step cosine decay; without it, decay per epoch instead.
+        let total_steps: u64 = if limit > 0 {
+            epochs as u64 * (limit / batch.max(1)).max(1) as u64
+        } else {
+            0
+        };
         let prog = epoch as f32 / epochs.max(1) as f32;
-        let epoch_lr = lr0 * (0.05 + 0.95 * 0.5 * (1.0 + (std::f32::consts::PI * prog).cos()));
+        let epoch_lr = if limit > 0 {
+            lr0
+        } else {
+            lr0 * (0.05 + 0.95 * 0.5 * (1.0 + (std::f32::consts::PI * prog).cos()))
+        };
         let mut reader = EpochReader::new(files.clone());
         let mut buf: Vec<Row> = Vec::with_capacity(batch * 4);
         let mut seen_epoch: usize = 0;
@@ -621,7 +648,7 @@ pub fn train(args: &[String]) {
                 let mut off = 0;
                 while off + batch <= buf.len() {
                     let chunk: Vec<Row> = buf[off..off + batch].to_vec();
-                    train_batch(&mut model, &mut grads, &mut adam, &chunk, lam, wd, epoch_lr, steps, warmup_lr(lr0, epoch), &mut loss_acc, &mut loss_n, &mut steps, log_every, t0, &mut total_seen);
+                    train_batch(&mut model, &mut grads, &mut adam, &chunk, lam, wd, epoch_lr, total_steps, steps, &mut loss_acc, &mut loss_n, &mut steps, log_every, t0, &mut total_seen);
                     off += batch;
                 }
                 buf.drain(..off);
@@ -637,12 +664,12 @@ pub fn train(args: &[String]) {
         let mut off = 0;
         while off + batch <= buf.len() {
             let chunk: Vec<Row> = buf[off..off + batch].to_vec();
-            train_batch(&mut model, &mut grads, &mut adam, &chunk, lam, wd, epoch_lr, steps, warmup_lr(lr0, epoch), &mut loss_acc, &mut loss_n, &mut steps, log_every, t0, &mut total_seen);
+            train_batch(&mut model, &mut grads, &mut adam, &chunk, lam, wd, epoch_lr, total_steps, steps, &mut loss_acc, &mut loss_n, &mut steps, log_every, t0, &mut total_seen);
             off += batch;
         }
         if off < buf.len() {
             let chunk: Vec<Row> = buf[off..].to_vec();
-            train_batch(&mut model, &mut grads, &mut adam, &chunk, lam, wd, epoch_lr, steps, warmup_lr(lr0, epoch), &mut loss_acc, &mut loss_n, &mut steps, log_every, t0, &mut total_seen);
+            train_batch(&mut model, &mut grads, &mut adam, &chunk, lam, wd, epoch_lr, total_steps, steps, &mut loss_acc, &mut loss_n, &mut steps, log_every, t0, &mut total_seen);
         }
         println!("epoch {epoch} done: {seen_epoch} rows, {} steps, {:.0} pos/s",
                  adam.step, total_seen as f64 / t0.elapsed().as_secs_f64().max(1e-9));
@@ -661,10 +688,6 @@ pub fn train(args: &[String]) {
     println!("exported {} ({:.1}m elapsed, {} steps)", out.display(), t0.elapsed().as_secs_f64() / 60.0, steps);
 }
 
-fn warmup_lr(lr0: f32, _epoch: usize) -> f32 {
-    lr0
-}
-
 #[allow(clippy::too_many_arguments)]
 fn train_batch(
     model: &mut Model,
@@ -674,8 +697,8 @@ fn train_batch(
     lam: f32,
     wd: f32,
     epoch_lr: f32,
+    total_steps: u64,
     _steps_before: u64,
-    _lr0: f32,
     loss_acc: &mut f32,
     loss_n: &mut f32,
     steps: &mut u64,
@@ -689,10 +712,17 @@ fn train_batch(
         *loss_acc += loss;
         *loss_n += 1.0;
     }
-    // Warmup: linear over the first 200 global steps.
+    // Warmup: linear over the first 200 global steps. With a known total
+    // step count (the --limit case) also apply cosine decay per step.
     let step_no = adam.step as f32;
     let warm = if step_no < 200.0 { (step_no + 1.0) / 200.0 } else { 1.0 };
-    let lr = epoch_lr * warm;
+    let decay = if total_steps > 0 {
+        let t = (adam.step as f64 / total_steps as f64).min(1.0);
+        (0.05f64 + 0.95 * 0.5 * (1.0 + (std::f64::consts::PI * t).cos())) as f32
+    } else {
+        1.0
+    };
+    let lr = epoch_lr * decay * warm;
     adam.apply(model, grads, lr, wd, chunk.len());
     *steps += 1;
     *total_seen += chunk.len() as u64;
