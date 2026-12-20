@@ -11,7 +11,10 @@
 //!       [--lr 1e-4] [--lambda 0.9] [--wd 1e-4] [--seed 7] [--limit N] [--val N]`
 //! TSV rows are `fen<TAB>cp-white<TAB>result-white`, same as `train`.
 
-use crate::rke5::{self, H, INPUTS, L1IN, L2, L3, OB};
+use crate::rke5::{self, H, INPUTS, L1IN, L2, L3, OB, PS};
+
+/// Features per king bucket (piece types * 64 squares), = rke5 INPUTS/32.
+const FACT: usize = PS * 64;
 use crate::train::sf_loss_grad;
 use chess::{Board, Color};
 use std::fs::File;
@@ -59,9 +62,47 @@ struct Row {
     cp: i16,
     res: f32,
     stm_white: bool,
+    cat: u8, // 0 material, 1 draw, 2 normal (category sampling)
 }
 
-fn row_from(board: &Board, cp: i16, res: f32) -> Row {
+/// Material balance in pawns from the FEN placement field (sign: white +).
+/// Copied from train.rs (`material_white`).
+fn material_pawns(fen: &str) -> i32 {
+    let mut s = 0i32;
+    for ch in fen.bytes() {
+        if ch == b' ' {
+            break;
+        }
+        let v = match ch.to_ascii_lowercase() {
+            b'p' => 1,
+            b'n' | b'b' => 3,
+            b'r' => 5,
+            b'q' => 9,
+            _ => 0,
+        };
+        if v != 0 {
+            if ch.is_ascii_uppercase() {
+                s += v;
+            } else {
+                s -= v;
+            }
+        }
+    }
+    s
+}
+
+/// Category as in train.rs: draw first, then >=3 pawns material imbalance.
+fn category_of(fen: &str, res: f32) -> u8 {
+    if res == 0.5 {
+        1
+    } else if material_pawns(fen).abs() >= 3 {
+        0
+    } else {
+        2
+    }
+}
+
+fn row_from(board: &Board, cp: i16, res: f32, cat: u8) -> Row {
     let f = rke5::features(board);
     Row {
         fw: f.stm,
@@ -72,19 +113,22 @@ fn row_from(board: &Board, cp: i16, res: f32) -> Row {
         cp,
         res,
         stm_white: board.side_to_move() == Color::White,
+        cat,
     }
 }
 
 struct Model {
-    ft: Vec<f32>,      // INPUTS * H
-    ft_bias: Vec<f32>, // H
-    l1: Vec<f32>,      // L2 * L1IN
-    l1_bias: Vec<f32>, // L2
-    l2: Vec<f32>,      // L2 * 2 * L3, [n][screlu|clipped][m]
-    l2_bias: Vec<f32>, // L3
-    out_w: Vec<f32>,   // OB * L3
-    out_bias: Vec<f32>,// OB
-    psq: Vec<f32>,     // INPUTS * OB
+    ft: Vec<f32>,       // INPUTS * H
+    ft_shared: Vec<f32>,// FACT * H, training-only (folded into ft at export)
+    ft_bias: Vec<f32>,  // H
+    l1: Vec<f32>,       // L2 * L1IN
+    l1_bias: Vec<f32>,  // L2
+    l2: Vec<f32>,       // L2 * 2 * L3, [n][screlu|clipped][m]
+    l2_bias: Vec<f32>,  // L3
+    out_w: Vec<f32>,    // OB * L3
+    out_bias: Vec<f32>, // OB
+    psq: Vec<f32>,      // INPUTS * OB
+    psq_s: Vec<f32>,    // FACT, training-only (folded into psq at export)
 }
 
 impl Model {
@@ -102,9 +146,25 @@ impl Model {
         let l1 = gen(L1IN * L2, 0.05, &mut r);
         let l2 = gen(L2 * 2 * L3, 0.20, &mut r);
         let out_w = gen(OB * L3, 0.20, &mut r);
-        let psq = gen(INPUTS * OB, 0.05, &mut r);
+        // Factorized rows (train.rs recipe): shared (piece,square) FT rows
+        // get gradient from every king bucket; shared PSQT starts at real
+        // material values so the eval scale is calibrated from step 0
+        // (random-init PSQ never learned material scale in v1-v3).
+        let ft_shared = gen(FACT * H, 0.05, &mut r);
+        let mut psq_s = vec![0f32; FACT];
+        let mat_vals = [100f32, 320.0, 330.0, 500.0, 900.0];
+        for i in 0..FACT {
+            let k = i >> 6;
+            let z = |v: f32| v * std::f32::consts::LN_10 / 400.0;
+            if k < 5 {
+                psq_s[i] = z(mat_vals[k]);
+            } else if k < 10 {
+                psq_s[i] = -z(mat_vals[k - 5]);
+            }
+        }
         Self {
             ft,
+            ft_shared,
             ft_bias: vec![0.5; H],
             l1,
             l1_bias: vec![0.25; L2],
@@ -112,7 +172,8 @@ impl Model {
             l2_bias: vec![0.25; L3],
             out_w,
             out_bias: vec![0.0; OB],
-            psq,
+            psq: vec![0.0; INPUTS * OB],
+            psq_s,
         }
     }
 }
@@ -138,15 +199,17 @@ fn forward(m: &Model, row: &Row) -> Cache {
     for t in 0..row.nw as usize {
         let f = row.fw[t] as usize;
         let w = &m.ft[f * H..f * H + H];
+        let s = &m.ft_shared[(f % FACT) * H..(f % FACT) * H + H];
         for i in 0..H {
-            acc_w[i] += w[i];
+            acc_w[i] += w[i] + s[i];
         }
     }
     for t in 0..row.nb as usize {
         let f = row.fb[t] as usize;
         let w = &m.ft[f * H..f * H + H];
+        let s = &m.ft_shared[(f % FACT) * H..(f % FACT) * H + H];
         for i in 0..H {
-            acc_b[i] += w[i];
+            acc_b[i] += w[i] + s[i];
         }
     }
     let (us, them) = if row.stm_white { (&acc_w, &acc_b) } else { (&acc_b, &acc_w) };
@@ -185,10 +248,12 @@ fn forward(m: &Model, row: &Row) -> Cache {
     }
     let (mut psq_w, mut psq_b) = (0f32, 0f32);
     for t in 0..row.nw as usize {
-        psq_w += m.psq[row.fw[t] as usize * OB + b];
+        let f = row.fw[t] as usize;
+        psq_w += m.psq[f * OB + b] + m.psq_s[f % FACT];
     }
     for t in 0..row.nb as usize {
-        psq_b += m.psq[row.fb[t] as usize * OB + b];
+        let f = row.fb[t] as usize;
+        psq_b += m.psq[f * OB + b] + m.psq_s[f % FACT];
     }
     z += if row.stm_white { (psq_w - psq_b) * 0.5 } else { (psq_b - psq_w) * 0.5 };
     Cache { acc_w, acc_b, pairwise, h1_pre, h1, h2_pre, h2, z }
@@ -196,7 +261,9 @@ fn forward(m: &Model, row: &Row) -> Cache {
 
 struct Grads {
     ft: Vec<f32>,
+    ft_s: Vec<f32>,
     psq: Vec<f32>,
+    psq_s: Vec<f32>,
     ft_bias: [f32; H],
     l1: Vec<f32>,
     l1_bias: [f32; L2],
@@ -206,15 +273,21 @@ struct Grads {
     out_bias: [f32; OB],
     ft_mark: Vec<bool>,
     psq_mark: Vec<bool>,
+    ft_s_mark: Vec<bool>,
+    psq_s_mark: Vec<bool>,
     ft_touched: Vec<u32>,
     psq_touched: Vec<u32>,
+    ft_s_touched: Vec<u32>,
+    psq_s_touched: Vec<u32>,
 }
 
 impl Grads {
     fn new() -> Self {
         Self {
             ft: vec![0.0; INPUTS * H],
+            ft_s: vec![0.0; FACT * H],
             psq: vec![0.0; INPUTS * OB],
+            psq_s: vec![0.0; FACT],
             ft_bias: [0.0; H],
             l1: vec![0.0; L1IN * L2],
             l1_bias: [0.0; L2],
@@ -224,8 +297,12 @@ impl Grads {
             out_bias: [0.0; OB],
             ft_mark: vec![false; INPUTS],
             psq_mark: vec![false; INPUTS],
+            ft_s_mark: vec![false; FACT],
+            psq_s_mark: vec![false; FACT],
             ft_touched: Vec::new(),
             psq_touched: Vec::new(),
+            ft_s_touched: Vec::new(),
+            psq_s_touched: Vec::new(),
         }
     }
     fn touch_ft(&mut self, f: usize) {
@@ -240,6 +317,18 @@ impl Grads {
             self.psq_touched.push(f as u32);
         }
     }
+    fn touch_ft_s(&mut self, f: usize) {
+        if !self.ft_s_mark[f] {
+            self.ft_s_mark[f] = true;
+            self.ft_s_touched.push(f as u32);
+        }
+    }
+    fn touch_psq_s(&mut self, f: usize) {
+        if !self.psq_s_mark[f] {
+            self.psq_s_mark[f] = true;
+            self.psq_s_touched.push(f as u32);
+        }
+    }
     fn clear(&mut self) {
         for &f in &self.ft_touched {
             let f = f as usize;
@@ -251,8 +340,20 @@ impl Grads {
             self.psq[f * OB..f * OB + OB].fill(0.0);
             self.psq_mark[f] = false;
         }
+        for &f in &self.ft_s_touched {
+            let f = f as usize;
+            self.ft_s[f * H..f * H + H].fill(0.0);
+            self.ft_s_mark[f] = false;
+        }
+        for &f in &self.psq_s_touched {
+            let f = f as usize;
+            self.psq_s[f] = 0.0;
+            self.psq_s_mark[f] = false;
+        }
         self.ft_touched.clear();
         self.psq_touched.clear();
+        self.ft_s_touched.clear();
+        self.psq_s_touched.clear();
         self.ft_bias.fill(0.0);
         self.l1.fill(0.0);
         self.l1_bias.fill(0.0);
@@ -285,12 +386,16 @@ fn backward(m: &Model, row: &Row, lam: f32, g: &mut Grads) -> (f32, f32) {
     for t in 0..us_n as usize {
         let f = us_feats[t] as usize;
         g.touch_psq(f);
+        g.touch_psq_s(f % FACT);
         g.psq[f * OB + b] += dz * 0.5;
+        g.psq_s[f % FACT] += dz * 0.5;
     }
     for t in 0..them_n as usize {
         let f = them_feats[t] as usize;
         g.touch_psq(f);
+        g.touch_psq_s(f % FACT);
         g.psq[f * OB + b] -= dz * 0.5;
+        g.psq_s[f % FACT] -= dz * 0.5;
     }
 
     let mut gh2 = [0f32; L3];
@@ -362,17 +467,23 @@ fn backward(m: &Model, row: &Row, lam: f32, g: &mut Grads) -> (f32, f32) {
     for t in 0..row.nw as usize {
         let f = row.fw[t] as usize;
         g.touch_ft(f);
+        g.touch_ft_s(f % FACT);
         let gw = &mut g.ft[f * H..f * H + H];
+        let gs = &mut g.ft_s[(f % FACT) * H..(f % FACT) * H + H];
         for i in 0..H {
             gw[i] += gacc_w[i];
+            gs[i] += gacc_w[i];
         }
     }
     for t in 0..row.nb as usize {
         let f = row.fb[t] as usize;
         g.touch_ft(f);
+        g.touch_ft_s(f % FACT);
         let gw = &mut g.ft[f * H..f * H + H];
+        let gs = &mut g.ft_s[(f % FACT) * H..(f % FACT) * H + H];
         for i in 0..H {
             gw[i] += gacc_b[i];
+            gs[i] += gacc_b[i];
         }
     }
     (loss, c.z * K)
@@ -396,10 +507,16 @@ fn adam_slice(p: &mut [f32], grad: &[f32], m: &mut [f32], v: &mut [f32], t: u32,
 struct Adam {
     m_ft: Vec<f32>,
     v_ft: Vec<f32>,
+    m_ft_s: Vec<f32>,
+    v_ft_s: Vec<f32>,
     m_psq: Vec<f32>,
     v_psq: Vec<f32>,
+    m_psq_s: Vec<f32>,
+    v_psq_s: Vec<f32>,
     ft_steps: Vec<u32>,
+    ft_s_steps: Vec<u32>,
     psq_steps: Vec<u32>,
+    psq_s_steps: Vec<u32>,
     // dense small params
     m_ft_bias: Vec<f32>, v_ft_bias: Vec<f32>,
     m_l1: Vec<f32>, v_l1: Vec<f32>,
@@ -416,9 +533,13 @@ impl Adam {
         let z = |n: usize| vec![0.0; n];
         Self {
             m_ft: z(INPUTS * H), v_ft: z(INPUTS * H),
+            m_ft_s: z(FACT * H), v_ft_s: z(FACT * H),
             m_psq: z(INPUTS * OB), v_psq: z(INPUTS * OB),
+            m_psq_s: z(FACT), v_psq_s: z(FACT),
             ft_steps: vec![0; INPUTS],
+            ft_s_steps: vec![0; FACT],
             psq_steps: vec![0; INPUTS],
+            psq_s_steps: vec![0; FACT],
             m_ft_bias: z(H), v_ft_bias: z(H),
             m_l1: z(L1IN * L2), v_l1: z(L1IN * L2),
             m_l1_bias: z(L2), v_l1_bias: z(L2),
@@ -464,6 +585,29 @@ impl Adam {
             );
             adam_slice(p, &g.psq[f * OB..f * OB + OB], mm, vv, tt, lr, wd, inv);
         }
+        for &f in &g.ft_s_touched {
+            let f = f as usize;
+            self.ft_s_steps[f] += 1;
+            let tt = self.ft_s_steps[f];
+            let (p, mm, vv) = (
+                &mut mo.ft_shared[f * H..f * H + H],
+                &mut self.m_ft_s[f * H..f * H + H],
+                &mut self.v_ft_s[f * H..f * H + H],
+            );
+            adam_slice(p, &g.ft_s[f * H..f * H + H], mm, vv, tt, lr, wd, inv);
+        }
+        for &f in &g.psq_s_touched {
+            let f = f as usize;
+            self.psq_s_steps[f] += 1;
+            let tt = self.psq_s_steps[f];
+            adam_slice(
+                &mut mo.psq_s[f..f + 1],
+                &g.psq_s[f..f + 1],
+                &mut self.m_psq_s[f..f + 1],
+                &mut self.v_psq_s[f..f + 1],
+                tt, lr, wd, inv,
+            );
+        }
     }
 }
 
@@ -497,26 +641,27 @@ fn evaluate(m: &Model, rows: &[Row], lam: f32) -> (f32, f32, f32, f32) {
 struct EpochReader {
     readers: Vec<Option<BufReader<File>>>,
     done: Vec<bool>,
-    paths: Vec<PathBuf>,
+    specs: Vec<(PathBuf, usize)>, // (path, per-file row limit, 0 = all)
+    counts: Vec<usize>,
     cur: usize,
     turn_left: usize,
     lines_read: usize,
 }
 
 impl EpochReader {
-    fn new(files: Vec<PathBuf>) -> Self {
+    fn new(files: Vec<(PathBuf, usize)>) -> Self {
         let n = files.len();
-        Self { readers: (0..n).map(|_| None).collect(), done: vec![false; n], paths: files, cur: 0, turn_left: 512, lines_read: 0 }
+        Self { readers: (0..n).map(|_| None).collect(), done: vec![false; n], counts: vec![0; n], specs: files, cur: 0, turn_left: 512, lines_read: 0 }
     }
     fn advance(&mut self) -> bool {
-        for _ in 0..self.paths.len() {
-            self.cur = (self.cur + 1) % self.paths.len();
+        for _ in 0..self.specs.len() {
+            self.cur = (self.cur + 1) % self.specs.len();
             self.turn_left = 512;
             if self.readers[self.cur].is_some() {
                 return true;
             }
             if !self.done[self.cur] {
-                if let Ok(f) = File::open(&self.paths[self.cur]) {
+                if let Ok(f) = File::open(&self.specs[self.cur].0) {
                     self.readers[self.cur] = Some(BufReader::with_capacity(1 << 20, f));
                     return true;
                 }
@@ -529,9 +674,9 @@ impl EpochReader {
         loop {
             if self.readers[self.cur].is_none() {
                 if !self.advance() {
-                    // Open the first file if nothing is open yet.
-                    let f = File::open(&self.paths[self.cur]).ok()?;
-                    self.readers[self.cur] = Some(BufReader::with_capacity(1 << 20, f));
+                    // Every file is done (or unopenable): epoch over. Never
+                    // reopen a finished file here or the reader loops forever.
+                    return None;
                 }
             }
             let mut line = String::new();
@@ -544,20 +689,32 @@ impl EpochReader {
                 }
                 continue;
             }
+            self.counts[self.cur] += 1;
+            let lim = self.specs[self.cur].1;
+            let this_file = self.cur;
             self.turn_left -= 1;
             if self.turn_left == 0 {
                 self.advance();
             }
             self.lines_read += 1;
             let mut it = line.trim_end_matches(['\n', '\r']).split('\t');
-            let fen = it.next()?;
-            let cp: i16 = it.next()?.trim().parse().ok()?;
-            let res: f32 = it.next()?.trim().parse().ok()?;
+            let (Some(fen), Some(cp_s), Some(res_s)) = (it.next(), it.next(), it.next()) else {
+                continue;
+            };
+            let (Ok(cp), Ok(res)) = (cp_s.trim().parse::<i16>(), res_s.trim().parse::<f32>()) else {
+                continue;
+            };
             if !(0.0..=1.0).contains(&res) {
                 continue;
             }
-            let board = Board::from_str(fen).ok()?;
-            return Some(row_from(&board, cp, res));
+            let cat = category_of(fen, res);
+            let Ok(board) = Board::from_str(fen) else { continue };
+            if lim > 0 && self.counts[this_file] >= lim {
+                self.readers[this_file] = None;
+                self.done[this_file] = true;
+                // fall through: this row counts, next call advances
+            }
+            return Some(row_from(&board, cp, res, cat));
         }
     }
 }
@@ -577,7 +734,7 @@ mod tests {
     fn backward_matches_finite_differences() {
         let mut model = Model::new(7);
         let board = Board::from_str("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R b KQkq - 0 1").unwrap();
-        let row = row_from(&board, -120, 0.5);
+        let row = row_from(&board, -120, 0.5, 1);
         let lam = 0.9f32;
         let mut g = Grads::new();
         let (loss0, _) = backward(&model, &row, lam, &mut g);
@@ -665,8 +822,60 @@ mod tests {
     }
 }
 
+/// Pre-scan category counts (mat, draw, norm) over the epoch's rows,
+/// respecting per-file `@limit` and the global limit. FEN letters only.
+fn scan_categories(specs: &[(PathBuf, usize)], global_limit: usize) -> (u64, u64, u64) {
+    let (mut mat, mut draw, mut norm) = (0u64, 0u64, 0u64);
+    let mut total: u64 = 0;
+    'outer: for (path, lim) in specs {
+        let Ok(f) = File::open(path) else { continue };
+        let mut r = BufReader::with_capacity(1 << 20, f);
+        let mut line = String::new();
+        let mut n = 0usize;
+        loop {
+            line.clear();
+            match r.read_line(&mut line) {
+                Ok(0) | Err(_) => break,
+                _ => {}
+            }
+            n += 1;
+            if *lim > 0 && n > *lim {
+                break;
+            }
+            total += 1;
+            if global_limit > 0 && total > global_limit as u64 {
+                break 'outer;
+            }
+            let mut it = line.trim_end_matches(['\n', '\r']).split('\t');
+            let (Some(fen), Some(res_s)) = (it.next(), it.nth(1)) else { continue };
+            let Ok(res) = res_s.trim().parse::<f32>() else { continue };
+            match category_of(fen, res) {
+                0 => mat += 1,
+                1 => draw += 1,
+                _ => norm += 1,
+            }
+        }
+    }
+    (mat, draw, norm)
+}
+
+/// train.rs `plan_sampling`: keep all material rows; epoch size is then
+/// mat/target_mat, draws capped at target_draw share, normal fills the rest.
+fn plan_probs(mat: u64, draw: u64, norm: u64, target_mat: f64, target_draw: f64, no_sampling: bool) -> [f32; 3] {
+    if no_sampling || mat == 0 {
+        return [1.0, 1.0, 1.0];
+    }
+    let (m, d, n) = (mat as f64, draw as f64, norm as f64);
+    let epoch = m / target_mat.max(1e-6);
+    let draw_keep = (target_draw * epoch).min(d).max(0.0);
+    let p_draw = if d > 0.0 { draw_keep / d } else { 0.0 };
+    let norm_keep = (epoch - m - draw_keep).max(0.0).min(n);
+    let p_norm = if n > 0.0 { norm_keep / n } else { 0.0 };
+    [1.0, p_draw as f32, p_norm as f32]
+}
+
 pub fn train(args: &[String]) {
-    let mut files: Vec<PathBuf> = Vec::new();
+    let mut files: Vec<(PathBuf, usize)> = Vec::new();
     let mut out = PathBuf::from("rke5.bin");
     let mut epochs = 2usize;
     let mut batch = 4096usize;
@@ -678,6 +887,9 @@ pub fn train(args: &[String]) {
     let mut val_cap = 20000usize;
     let mut log_every = 100u64;
     let mut init_path: Option<PathBuf> = None;
+    let mut target_mat = 0.12f64;
+    let mut target_draw = 0.35f64;
+    let mut no_sampling = false;
 
     let mut i = 0;
     while i < args.len() {
@@ -714,17 +926,45 @@ pub fn train(args: &[String]) {
             init_path = Some(PathBuf::from(v));
         } else if let Some(v) = flag("--log-every", &mut i) {
             log_every = v.parse().unwrap_or(log_every);
+        } else if let Some(v) = flag("--target-mat", &mut i) {
+            target_mat = v.parse().unwrap_or(target_mat);
+        } else if let Some(v) = flag("--target-draw", &mut i) {
+            target_draw = v.parse().unwrap_or(target_draw);
+        } else if a == "--no-sampling" {
+            no_sampling = true;
         } else if a.starts_with("--") {
             eprintln!("trainrke5: unknown flag {a}");
         } else {
-            files.push(PathBuf::from(a));
+            // Optional per-file row limit: path@N (0 = all), like train's @keep.
+            match a.rsplit_once('@') {
+                Some((path, n)) if n.parse::<usize>().is_ok() => {
+                    files.push((PathBuf::from(path), n.parse().unwrap_or(0)));
+                }
+                _ => files.push((PathBuf::from(a), 0)),
+            }
         }
         i += 1;
     }
     if files.is_empty() {
-        eprintln!("usage: rookchess trainrke5 <tsv...> --out <net.bin> [--epochs N] [--batch N] [--lr X] [--lambda X] [--limit N]");
+        eprintln!("usage: rookchess trainrke5 <tsv[@limit]...> --out <net.bin> [--epochs N] [--batch N] [--lr X] [--lambda X] [--limit N] [--target-mat 0.12] [--target-draw 0.35]");
         return;
     }
+
+    let (n_mat, n_draw, n_norm) = scan_categories(&files, limit);
+    let probs = plan_probs(n_mat, n_draw, n_norm, target_mat, target_draw, no_sampling);
+    let total_cat = (n_mat + n_draw + n_norm).max(1) as f64;
+    let keep_frac = (n_mat as f64 + probs[1] as f64 * n_draw as f64 + probs[2] as f64 * n_norm as f64) / total_cat;
+    println!("categories: mat {} ({:.1}%) draw {} norm {} -> keep probs mat {:.2} draw {:.3} norm {:.3}, epoch keeps {:.1}%",
+             n_mat, 100.0 * n_mat as f64 / total_cat, n_draw, n_norm,
+             probs[0], probs[1], probs[2], 100.0 * keep_frac);
+    // Rows read per epoch when known (global limit, or every file limited).
+    let read_est: usize = if limit > 0 {
+        limit
+    } else if files.iter().all(|(_, l)| *l > 0) {
+        files.iter().map(|(_, l)| *l).sum()
+    } else {
+        0
+    };
 
     let mut model = Model::new(seed);
     if let Some(path) = &init_path {
@@ -739,6 +979,10 @@ pub fn train(args: &[String]) {
         model.out_w = out_w;
         model.out_bias = out_bias;
         model.psq = psq;
+        // Dequantized params are already the folded (export) values; the
+        // training-only shared rows must start at zero or they'd double-count.
+        model.ft_shared = vec![0.0; FACT * H];
+        model.psq_s = vec![0.0; FACT];
         println!("warm-started from {}", path.display());
     }
     let mut grads = Grads::new();
@@ -752,15 +996,15 @@ pub fn train(args: &[String]) {
     let mut loss_n = 0f32;
 
     for epoch in 0..epochs {
-        // With --limit the step count is known up front, so train_batch applies
-        // a per-step cosine decay; without it, decay per epoch instead.
-        let total_steps: u64 = if limit > 0 {
-            epochs as u64 * (limit / batch.max(1)).max(1) as u64
+        // With a known row count the step count is known up front, so
+        // train_batch applies a per-step cosine decay; without it, per epoch.
+        let total_steps: u64 = if read_est > 0 {
+            (epochs as f64 * (read_est as f64 * keep_frac / batch.max(1) as f64)).max(1.0) as u64
         } else {
             0
         };
         let prog = epoch as f32 / epochs.max(1) as f32;
-        let epoch_lr = if limit > 0 {
+        let epoch_lr = if total_steps > 0 {
             lr0
         } else {
             lr0 * (0.05 + 0.95 * 0.5 * (1.0 + (std::f32::consts::PI * prog).cos()))
@@ -772,14 +1016,17 @@ pub fn train(args: &[String]) {
         loop {
             let Some(row) = reader.next_row() else { break };
             counter += 1;
-            if limit > 0 && seen_epoch >= limit {
+            if limit > 0 && counter > limit as u64 {
                 break;
             }
             if epoch == 0 && val_cap > 0 && val_rows.len() < val_cap && counter % 97 == 0 {
                 val_rows.push(row);
                 continue;
             }
-            seen_epoch += 1;
+            let p = probs[row.cat as usize];
+            if p < 1.0 && rng.next_f32() >= p {
+                continue;
+            }
             buf.push(row);
             if buf.len() >= batch * 4 {
                 for w in buf.chunks_mut(batch * 4) {
@@ -814,7 +1061,8 @@ pub fn train(args: &[String]) {
             let chunk: Vec<Row> = buf[off..].to_vec();
             train_batch(&mut model, &mut grads, &mut adam, &chunk, lam, wd, epoch_lr, total_steps, steps, &mut loss_acc, &mut loss_n, &mut steps, log_every, t0, &mut total_seen);
         }
-        println!("epoch {epoch} done: {seen_epoch} rows, {} steps, {:.0} pos/s",
+        seen_epoch = counter as usize;
+        println!("epoch {epoch} done: {seen_epoch} rows read, {} steps, {:.0} pos/s",
                  adam.step, total_seen as f64 / t0.elapsed().as_secs_f64().max(1e-9));
         if !val_rows.is_empty() {
             let (vl, vm, vs, vs15) = evaluate(&model, &val_rows, lam);
@@ -822,9 +1070,24 @@ pub fn train(args: &[String]) {
         }
     }
 
+    // Fold training-only shared rows into the exported per-bucket tables.
+    let mut ft_full = model.ft.clone();
+    for f in 0..INPUTS {
+        let s = (f % FACT) * H;
+        for i in 0..H {
+            ft_full[f * H + i] += model.ft_shared[s + i];
+        }
+    }
+    let mut psq_full = model.psq.clone();
+    for f in 0..INPUTS {
+        let v = model.psq_s[f % FACT];
+        for b in 0..OB {
+            psq_full[f * OB + b] += v;
+        }
+    }
     let net = rke5::quantize(
-        &model.ft, &model.ft_bias, &model.l1, &model.l1_bias, &model.l2, &model.l2_bias,
-        &model.out_w, &model.out_bias, &model.psq,
+        &ft_full, &model.ft_bias, &model.l1, &model.l1_bias, &model.l2, &model.l2_bias,
+        &model.out_w, &model.out_bias, &psq_full,
     )
     .unwrap_or_else(|e| panic!("quantize failed: {e}"));
     net.save(&out).unwrap_or_else(|e| panic!("save {} failed: {e}", out.display()));
