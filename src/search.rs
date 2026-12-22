@@ -669,6 +669,17 @@ fn pick(list: &mut [(i32, ChessMove)], i: usize) -> ChessMove {
     list[i].1
 }
 
+fn lmr_table() -> Vec<i32> {
+    let mut lmr = vec![0i32; 64 * 64];
+    for d in 1..64usize {
+        for i in 1..64usize {
+            lmr[d * 64 + i] = (params::lmr_base()
+                + (d as f64).ln() * (i as f64).ln() / params::lmr_div()) as i32;
+        }
+    }
+    lmr
+}
+
 // ---------------------------------------------------------------- searcher
 
 pub struct Searcher {
@@ -741,7 +752,7 @@ impl Searcher {
             evals: [NO_EVAL; MAX_PLY + 2],
             bufs: (0..MAX_PLY + 2).map(|_| Vec::new()).collect(),
             qbufs: (0..MAX_PLY + 2).map(|_| Vec::new()).collect(),
-            lmr,
+            lmr: lmr_table(),
             hist: Vec::new(),
             root_idx: 0,
             nodes: 0,
@@ -1446,6 +1457,8 @@ impl Searcher {
     pub fn search(&mut self, b: Board, hm: u32, game_hist: &[u64], max_depth: i32,
                   soft: Option<Duration>, hard: Option<Duration>) -> (i32, Option<ChessMove>) {
         self.age = self.age.wrapping_add(1);
+        self.lmr = lmr_table();
+        for h in &mut self.helpers { h.lmr = self.lmr.clone(); }
         if self.helpers.is_empty() { return self.search_inner(b, hm, game_hist, max_depth, soft, hard, 0); }
         // Lazy SMP: helpers search the same root and fill the shared table; only
         // this thread chooses the move, and its end of search stops the helpers.
