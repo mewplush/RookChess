@@ -95,8 +95,8 @@ class RKE5(nn.Module):
         self.ft_bias = nn.Parameter(torch.zeros(H))
         self.l1 = nn.Parameter(torch.empty(L2, L1IN))
         self.l1_bias = nn.Parameter(torch.zeros(L2))
-        self.l2 = nn.Parameter(torch.empty(L2, 2, L3))
-        self.l2_bias = nn.Parameter(torch.zeros(L3))
+        self.l2 = nn.Parameter(torch.empty(OB, L2, 2, L3))
+        self.l2_bias = nn.Parameter(torch.zeros(OB, L3))
         self.out_w = nn.Parameter(torch.empty(OB, L3))
         self.out_bias = nn.Parameter(torch.zeros(OB))
         self.psq = nn.Parameter(torch.empty(INPUTS, OB))
@@ -122,7 +122,7 @@ class RKE5(nn.Module):
         pairwise = torch.where(stm_white.unsqueeze(1), both, swapped)
 
         h1 = torch.clamp(pairwise @ self.l1.t() + self.l1_bias, 0.0, 1.0)
-        h2_pre = (h1 * h1) @ self.l2[:, 0, :] + h1 @ self.l2[:, 1, :] + self.l2_bias
+        h2_pre = torch.einsum("bn,bnm->bm", h1 * h1, self.l2[bucket][:, :, 0, :]) + torch.einsum("bn,bnm->bm", h1, self.l2[bucket][:, :, 1, :]) + self.l2_bias[bucket]
         h2 = torch.clamp(h2_pre, 0.0, 1.0)
 
         b = idx_w.shape[0]
@@ -201,7 +201,7 @@ def export(net, path):
 
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     with open(path, "wb") as f:
-        f.write(b"RKE5\x00\x00\x00\x00")
+        f.write(b"RKE5\x01\x00\x00\x00")
         import struct
         f.write(struct.pack("<7I", INPUTS, H, L2, OB, 255, 127, L3))
         ft_bias_i.tofile(f)

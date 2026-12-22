@@ -123,7 +123,7 @@ struct Model {
     ft_bias: Vec<f32>,  // H
     l1: Vec<f32>,       // L2 * L1IN
     l1_bias: Vec<f32>,  // L2
-    l2: Vec<f32>,       // L2 * 2 * L3, [n][screlu|clipped][m]
+    l2: Vec<f32>,       // OB * L2 * 2 * L3, [bucket][n][screlu|clipped][m] (RE1)
     l2_bias: Vec<f32>,  // L3
     out_w: Vec<f32>,    // OB * L3
     out_bias: Vec<f32>, // OB
@@ -144,7 +144,7 @@ impl Model {
         // head gradients vanish, only PSQT learns). Scales target ~0.3
         // pre-activation std per layer with biases at 0.25.
         let l1 = gen(L1IN * L2, 0.05, &mut r);
-        let l2 = gen(L2 * 2 * L3, 0.20, &mut r);
+        let l2 = gen(OB * L2 * 2 * L3, 0.20, &mut r);
         let out_w = gen(OB * L3, 0.20, &mut r);
         // Factorized rows (train.rs recipe): shared (piece,square) FT rows
         // get gradient from every king bucket; shared PSQT starts at real
@@ -169,7 +169,7 @@ impl Model {
             l1,
             l1_bias: vec![0.25; L2],
             l2,
-            l2_bias: vec![0.25; L3],
+            l2_bias: vec![0.25; OB * L3],
             out_w,
             out_bias: vec![0.0; OB],
             psq: vec![0.0; INPUTS * OB],
@@ -232,11 +232,11 @@ fn forward(m: &Model, row: &Row) -> Cache {
     let mut h2_pre = [0f32; L3];
     let mut h2 = [0f32; L3];
     for mm in 0..L3 {
-        let mut s = m.l2_bias[mm];
+        let mut s = m.l2_bias[row.bucket as usize * L3 + mm];
         for n in 0..L2 {
             let v = h1[n];
-            s += v * v * m.l2[(n * 2) * L3 + mm];
-            s += v * m.l2[(n * 2 + 1) * L3 + mm];
+            s += v * v * m.l2[((row.bucket as usize * L2 + n) * 2) * L3 + mm];
+            s += v * m.l2[((row.bucket as usize * L2 + n) * 2 + 1) * L3 + mm];
         }
         h2_pre[mm] = s;
         h2[mm] = s.clamp(0.0, 1.0);
@@ -268,7 +268,7 @@ struct Grads {
     l1: Vec<f32>,
     l1_bias: [f32; L2],
     l2: Vec<f32>,
-    l2_bias: [f32; L3],
+    l2_bias: [f32; OB * L3],
     out_w: Vec<f32>,
     out_bias: [f32; OB],
     ft_mark: Vec<bool>,
@@ -291,8 +291,8 @@ impl Grads {
             ft_bias: [0.0; H],
             l1: vec![0.0; L1IN * L2],
             l1_bias: [0.0; L2],
-            l2: vec![0.0; L2 * 2 * L3],
-            l2_bias: [0.0; L3],
+            l2: vec![0.0; OB * L2 * 2 * L3],
+            l2_bias: [0.0; OB * L3],
             out_w: vec![0.0; OB * L3],
             out_bias: [0.0; OB],
             ft_mark: vec![false; INPUTS],
@@ -405,11 +405,11 @@ fn backward(m: &Model, row: &Row, lam: f32, g: &mut Grads) -> (f32, f32) {
         }
     }
     for mm in 0..L3 {
-        g.l2_bias[mm] += gh2[mm];
+        g.l2_bias[b * L3 + mm] += gh2[mm];
         for n in 0..L2 {
             if gh2[mm] != 0.0 {
-                g.l2[(n * 2) * L3 + mm] += gh2[mm] * c.h1[n] * c.h1[n];
-                g.l2[(n * 2 + 1) * L3 + mm] += gh2[mm] * c.h1[n];
+                g.l2[((b * L2 + n) * 2) * L3 + mm] += gh2[mm] * c.h1[n] * c.h1[n];
+                g.l2[((b * L2 + n) * 2 + 1) * L3 + mm] += gh2[mm] * c.h1[n];
             }
         }
     }
@@ -418,7 +418,7 @@ fn backward(m: &Model, row: &Row, lam: f32, g: &mut Grads) -> (f32, f32) {
         if c.h1_pre[n] > 0.0 && c.h1_pre[n] < 1.0 {
             let mut s = 0f32;
             for mm in 0..L3 {
-                s += gh2[mm] * (2.0 * c.h1[n] * m.l2[(n * 2) * L3 + mm] + m.l2[(n * 2 + 1) * L3 + mm]);
+                s += gh2[mm] * (2.0 * c.h1[n] * m.l2[((b * L2 + n) * 2) * L3 + mm] + m.l2[((b * L2 + n) * 2 + 1) * L3 + mm]);
             }
             gh1[n] = s;
         }
@@ -543,8 +543,8 @@ impl Adam {
             m_ft_bias: z(H), v_ft_bias: z(H),
             m_l1: z(L1IN * L2), v_l1: z(L1IN * L2),
             m_l1_bias: z(L2), v_l1_bias: z(L2),
-            m_l2: z(L2 * 2 * L3), v_l2: z(L2 * 2 * L3),
-            m_l2_bias: z(L3), v_l2_bias: z(L3),
+            m_l2: z(OB * L2 * 2 * L3), v_l2: z(OB * L2 * 2 * L3),
+            m_l2_bias: z(OB * L3), v_l2_bias: z(OB * L3),
             m_out: z(OB * L3), v_out: z(OB * L3),
             m_out_bias: z(OB), v_out_bias: z(OB),
             step: 0,
@@ -751,8 +751,8 @@ mod tests {
             (0..H).map(|_| next_dir(&mut r)).collect::<Vec<f32>>(),
             (0..L1IN * L2).map(|_| next_dir(&mut r)).collect::<Vec<f32>>(),
             (0..L2).map(|_| next_dir(&mut r)).collect::<Vec<f32>>(),
-            (0..L2 * 2 * L3).map(|_| next_dir(&mut r)).collect::<Vec<f32>>(),
-            (0..L3).map(|_| next_dir(&mut r)).collect::<Vec<f32>>(),
+            (0..OB * L2 * 2 * L3).map(|_| next_dir(&mut r)).collect::<Vec<f32>>(),
+            (0..OB * L3).map(|_| next_dir(&mut r)).collect::<Vec<f32>>(),
             (0..L3).map(|_| next_dir(&mut r)).collect::<Vec<f32>>(),
             (0..OB).map(|_| next_dir(&mut r)).collect::<Vec<f32>>(),
         );
@@ -773,11 +773,13 @@ mod tests {
         for i in 0..L2 {
             analytic += d_l1_bias[i] * g.l1_bias[i];
         }
-        for i in 0..L2 * 2 * L3 {
+        for i in 0..OB * L2 * 2 * L3 {
             analytic += d_l2[i] * g.l2[i];
         }
-        for i in 0..L3 {
+        for i in 0..OB * L3 {
             analytic += d_l2_bias[i] * g.l2_bias[i];
+        }
+        for i in 0..L3 {
             analytic += d_out[i] * g.out_w[b * L3 + i];
         }
         analytic += d_psq[b] * (g.psq[f0 * OB + b] + g.psq[f1 * OB + b]);
@@ -796,11 +798,13 @@ mod tests {
             for i in 0..L2 {
                 m.l1_bias[i] += s * d_l1_bias[i];
             }
-            for i in 0..L2 * 2 * L3 {
+            for i in 0..OB * L2 * 2 * L3 {
                 m.l2[i] += s * d_l2[i];
             }
-            for i in 0..L3 {
+            for i in 0..OB * L3 {
                 m.l2_bias[i] += s * d_l2_bias[i];
+            }
+            for i in 0..L3 {
                 m.out_w[b * L3 + i] += s * d_out[i];
             }
             m.out_bias[b] += s * d_out_bias;

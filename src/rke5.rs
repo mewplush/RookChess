@@ -59,7 +59,7 @@ pub const SQ_SHIFT: i32 = 7;
 /// Centipawn clamp.
 pub const CP_CLAMP: i32 = 1500;
 
-const MAGIC: [u8; 8] = *b"RKE5\0\0\0\0";
+const MAGIC: [u8; 8] = *b"RKE5\x01\0\0\0";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Acc {
@@ -141,8 +141,8 @@ pub struct Network {
     /// L1 weights: L1IN * L2, i8, neuron-major.
     l1: Box<[i8]>,
     /// L2 bias per neuron (shared across buckets), L3 values.
-    l2_bias: [i32; L3],
-    /// L2 weights: L2 * 2 * L3, i8; layout [n][screlu|clipped][m].
+    l2_bias: [i32; OB * L3],
+    /// L2 weights: OB * L2 * 2 * L3, i8; layout [bucket][n][screlu|clipped][m] (RE1).
     l2: Box<[i8]>,
     /// Output bias per bucket, OB values, PSQ_SCALE scale.
     out_bias: [i32; OB],
@@ -191,8 +191,8 @@ pub(crate) fn quantize(
     expect(ft_bias.len(), H, "ft_bias")?;
     expect(l1.len(), L1IN * L2, "l1")?;
     expect(l1_bias.len(), L2, "l1_bias")?;
-    expect(l2.len(), L2 * 2 * L3, "l2")?;
-    expect(l2_bias.len(), L3, "l2_bias")?;
+    expect(l2.len(), OB * L2 * 2 * L3, "l2")?;
+    expect(l2_bias.len(), OB * L3, "l2_bias")?;
     expect(out_w.len(), OB * L3, "out_w")?;
     expect(out_bias.len(), OB, "out_bias")?;
     expect(psq.len(), INPUTS * OB, "psq")?;
@@ -201,7 +201,7 @@ pub(crate) fn quantize(
     let ft_q: Box<[i16]> = ft.iter().map(|&w| q_i16(w, QA_SCALE as f32)).collect();
     let l1_b: [i32; L2] = std::array::from_fn(|i| q_i32(l1_bias[i] * QN_SCALE as f32));
     let l1_q: Box<[i8]> = l1.iter().map(|&w| q_i8(w, QN_SCALE as f32)).collect();
-    let l2_b: [i32; L3] = std::array::from_fn(|i| q_i32(l2_bias[i] * QN_SCALE as f32));
+    let l2_b: [i32; OB * L3] = std::array::from_fn(|i| q_i32(l2_bias[i] * QN_SCALE as f32));
     let l2_q: Box<[i8]> = l2.iter().map(|&w| q_i8(w, QN_SCALE as f32)).collect();
     let out_b: [i32; OB] = std::array::from_fn(|i| q_i32(out_bias[i] * PSQ_SCALE as f32));
     let out_q: Box<[i8]> = out_w.iter().map(|&w| q_i8(w, QN_SCALE as f32)).collect();
@@ -346,13 +346,13 @@ impl Network {
             for n in 0..L2 {
                 let v = l1_out[n].clamp(0, QN as i32);
                 let sc = (v * v) >> SQ_SHIFT;
-                let base = (n * 2) * L3 + m;
+                let base = ((bucket * L2 + n) * 2) * L3 + m;
                 s += self.l2[base] as i32 * sc;
                 s += self.l2[base + L3] as i32 * v;
             }
             // Bias is quantized at QN scale, so it is added after the shift
             // (like l1_bias), not before it.
-            h2[m] = ((s >> L2_SHIFT) + self.l2_bias[m]).clamp(0, QN as i32);
+            h2[m] = ((s >> L2_SHIFT) + self.l2_bias[bucket * L3 + m]).clamp(0, QN as i32);
         }
 
         let mut num: i64 = self.out_bias[bucket] as i64;
@@ -533,8 +533,8 @@ impl Network {
         let ft = read_i16_vec(&mut r, INPUTS * H)?;
         let l1_bias: [i32; L2] = read_i32s(&mut r)?;
         let l1 = read_i8_vec(&mut r, L1IN * L2)?;
-        let l2_bias: [i32; L3] = read_i32s(&mut r)?;
-        let l2 = read_i8_vec(&mut r, L2 * 2 * L3)?;
+        let l2_bias: [i32; OB * L3] = read_i32s(&mut r)?;
+        let l2 = read_i8_vec(&mut r, OB * L2 * 2 * L3)?;
         let out_bias: [i32; OB] = read_i32s(&mut r)?;
         let out = read_i8_vec(&mut r, OB * L3)?;
         let psqt = read_i32_vec(&mut r, INPUTS * OB)?;
@@ -753,11 +753,11 @@ pub fn eval_stm_f32(
 
     let mut h2 = [0f32; L3];
     for m in 0..L3 {
-        let mut s = l2_bias[m];
+        let mut s = l2_bias[bucket * L3 + m];
         for n in 0..L2 {
             let v = h1[n];
-            s += v * v * l2[(n * 2) * L3 + m];
-            s += v * l2[(n * 2 + 1) * L3 + m];
+            s += v * v * l2[((bucket * L2 + n) * 2) * L3 + m];
+            s += v * l2[((bucket * L2 + n) * 2 + 1) * L3 + m];
         }
         h2[m] = s.clamp(0.0, 1.0);
     }
@@ -809,8 +809,8 @@ mod tests {
         let ft_bias: [i16; H] = std::array::from_fn(|i| (i as i16 % 7) - 3);
         let l1_bias: [i32; L2] = std::array::from_fn(|i| (i as i32 % 5) - 2);
         let l1: Vec<i8> = (0..L1IN * L2).map(|i| ((i % 7) as i8) - 3).collect();
-        let l2_bias: [i32; L3] = std::array::from_fn(|i| (i as i32 % 3) - 1);
-        let l2: Vec<i8> = (0..L2 * 2 * L3).map(|i| ((i % 5) as i8) - 2).collect();
+        let l2_bias: [i32; OB * L3] = std::array::from_fn(|i| (i as i32 % 3) - 1);
+        let l2: Vec<i8> = (0..OB * L2 * 2 * L3).map(|i| ((i % 5) as i8) - 2).collect();
         let out_bias: [i32; OB] = std::array::from_fn(|i| (i as i32 - 3) * 1000);
         let out: Vec<i8> = (0..OB * L3).map(|i| ((i % 9) as i8) - 4).collect();
         let psqt: Vec<i32> = (0..INPUTS * OB).map(|v| ((v % 13) as i32 - 6) * 100).collect();
@@ -936,8 +936,8 @@ mod tests {
         let ft_bias: Vec<f32> = (0..H).map(|_| r.next() * 0.5).collect();
         let l1: Vec<f32> = (0..L1IN * L2).map(|_| r.next() * 0.2).collect();
         let l1_bias: Vec<f32> = (0..L2).map(|_| r.next() * 0.2).collect();
-        let l2: Vec<f32> = (0..L2 * 2 * L3).map(|_| r.next() * 0.2).collect();
-        let l2_bias: Vec<f32> = (0..L3).map(|_| r.next() * 0.2).collect();
+        let l2: Vec<f32> = (0..OB * L2 * 2 * L3).map(|_| r.next() * 0.2).collect();
+        let l2_bias: Vec<f32> = (0..OB * L3).map(|_| r.next() * 0.2).collect();
         let out_w: Vec<f32> = (0..OB * L3).map(|_| r.next() * 0.5).collect();
         let out_bias: Vec<f32> = (0..OB).map(|_| r.next() * 100.0).collect();
         let psq: Vec<f32> = (0..INPUTS * OB).map(|_| r.next() * 100.0).collect();
@@ -986,8 +986,8 @@ mod tests {
         let ft_bias: Vec<f32> = gen(H, 0.8);
         let l1: Vec<f32> = gen(L1IN * L2, 0.4);
         let l1_bias: Vec<f32> = gen(L2, 0.6);
-        let l2: Vec<f32> = gen(L2 * 2 * L3, 0.4);
-        let l2_bias: Vec<f32> = gen(L3, 0.5);
+        let l2: Vec<f32> = gen(OB * L2 * 2 * L3, 0.4);
+        let l2_bias: Vec<f32> = gen(OB * L3, 0.5);
         let out_w: Vec<f32> = gen(OB * L3, 1.0);
         let out_bias: Vec<f32> = gen(OB, 100.0);
         let psq: Vec<f32> = gen(INPUTS * OB, 200.0);
@@ -1023,8 +1023,8 @@ mod tests {
         let ft_bias: Vec<f32> = (0..H).map(|i| ((i % 5) as f32) / 5.0 - 0.4).collect();
         let l1: Vec<f32> = (0..L1IN * L2).map(|i| (((i % 11) as f32) / 11.0 - 0.5) * 0.5).collect();
         let l1_bias: Vec<f32> = (0..L2).map(|i| ((i % 3) as f32) / 3.0 - 0.3).collect();
-        let l2: Vec<f32> = (0..L2 * 2 * L3).map(|i| (((i % 13) as f32) / 13.0 - 0.5) * 0.5).collect();
-        let l2_bias: Vec<f32> = (0..L3).map(|i| ((i % 2) as f32) / 2.0 - 0.25).collect();
+        let l2: Vec<f32> = (0..OB * L2 * 2 * L3).map(|i| (((i % 13) as f32) / 13.0 - 0.5) * 0.5).collect();
+        let l2_bias: Vec<f32> = (0..OB * L3).map(|i| ((i % 2) as f32) / 2.0 - 0.25).collect();
         let out_w: Vec<f32> = (0..OB * L3).map(|i| (((i % 7) as f32) / 7.0 - 0.5) * 1.0).collect();
         let out_bias: Vec<f32> = (0..OB).map(|i| (i as f32 - 3.0) * 500.0).collect();
         let psq: Vec<f32> = vec![0.0; INPUTS * OB];

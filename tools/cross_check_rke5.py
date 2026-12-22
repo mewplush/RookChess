@@ -26,7 +26,7 @@ PSQ_SCALE = 127 * 127
 
 def read_net(path):
     data = Path(path).read_bytes()
-    assert data[:8] == b"RKE5\x00\x00\x00\x00", "bad magic"
+    assert data[:8] == b"RKE5\x01\x00\x00\x00", "bad magic"
     INPUTS, H, L2, OB, QA, QN, L3 = struct.unpack("<7I", data[8:36])
     off = 36
 
@@ -40,8 +40,8 @@ def read_net(path):
     ft = take("<i2", INPUTS * H).astype(np.float32).reshape(INPUTS, H) / 255.0
     l1_bias = take("<i4", L2).astype(np.float32) / 127.0
     l1 = take("<i1", L2 * H).astype(np.float32).reshape(L2, H) / 127.0
-    l2_bias = take("<i4", L3).astype(np.float32) / 127.0
-    l2 = take("<i1", L2 * 2 * L3).astype(np.float32).reshape(L2, 2, L3) / 127.0
+    l2_bias = take("<i4", OB * L3).astype(np.float32) / 127.0
+    l2 = take("<i1", OB * L2 * 2 * L3).astype(np.float32).reshape(OB, L2, 2, L3) / 127.0
     out_bias = take("<i4", OB).astype(np.float32) / PSQ_SCALE
     out_w = take("<i1", OB * L3).astype(np.float32).reshape(OB, L3) / 127.0
     psq = take("<i4", INPUTS * OB).astype(np.float32).reshape(INPUTS, OB) / PSQ_SCALE
@@ -71,7 +71,8 @@ def eval_white(net, fen):
     l1 = net["l1"]
     h1 = np.clip(pairwise @ l1.T + net["l1_bias"], 0, 1)
     l2 = net["l2"]
-    h2_pre = (h1 * h1) @ l2[:, 0, :] + h1 @ l2[:, 1, :] + net["l2_bias"]
+    lb = l2[bucket]
+    h2_pre = (h1 * h1) @ lb[:, 0, :] + h1 @ lb[:, 1, :] + net["l2_bias"][bucket * net["L3"]:(bucket + 1) * net["L3"]]
     h2 = np.clip(h2_pre, 0, 1)
     psq_w = sum(net["psq"][i, bucket] for i in iw if i != PAD)
     psq_b = sum(net["psq"][i, bucket] for i in ib if i != PAD)
