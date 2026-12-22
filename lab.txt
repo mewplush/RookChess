@@ -1648,6 +1648,16 @@ CH1. CORRECTION HISTORY (eval correction tables, SF-style).
     time, copied from SF behaviour notes, not invented.
   - Keys: reuse zobrists already computed in search (verify during
     implementation; Pos carries Board only today).
+  - Implementation scouting (2026-12-20): static eval funnel is
+    Searcher::eval (search.rs:823) -> core() (:840) with a 1M-entry
+    ecache keyed by full board hash. No pawn/non-pawn keys exist yet;
+    Pos{b,hm} will need pawnKey/nonPawnKey fields maintained in the
+    do-move paths (note_move at :854 is the NNUE-acc hook - same place
+    to update keys incrementally). Correction applies OUTSIDE core()'s
+    ecache (eval = cached_raw + corr) and updates after the node's
+    search completes, SF-style. Helper threads need their own tables
+    or a shared atomic-free per-thread copy (follow conthist pattern
+    at :809-811, cleared in clear()).
   WTA: bench signature changes (expected - search path changes) with
   zero crashes/perft intact; SPRT@20ms vs no-corrhist > 0 Elo to adopt,
   then SPSA re-tune AFTER (corrhist shifts optimal pruning margins).
