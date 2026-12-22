@@ -130,8 +130,9 @@ def play(exe, cwd, plus, minus, games, openings, movetime, workers, seed):
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--exe", default=str(ROOT / "engines" / "mix_t80" / "rookchess.exe"))
-    ap.add_argument("--cwd", default=str(ROOT / "engines" / "mix_t80"))
+    # Central exe (per-dir exe copies deleted 2026-12-19); cwd = bot's net dir.
+    ap.add_argument("--exe", default=str(ROOT / "engines" / "_central" / "rookchess.exe"))
+    ap.add_argument("--cwd", default=str(ROOT / "engines" / "RKNUE9"))
     ap.add_argument("--movetime", type=int, default=20)
     ap.add_argument("--games", type=int, default=240, help="games per SPSA iteration")
     ap.add_argument("--iters", type=int, default=24)

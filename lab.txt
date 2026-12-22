@@ -1436,6 +1436,91 @@ PHASE 3 STATUS 2026-12-20 (first nets + gates; REJECTED at SPRT gate):
     val-sign15>=.90-on-oldpos gate before SPRT, (c) shelve RKE5 and
     port sampling/factorization lessons into the RKNUE9 track.
 ================================================================================
+ROOK ELITE UPGRADE EXPERIMENTS (added 2026-12-20, after Phase 3 rejection)
+================================================================================
+Goal frame: 2800+ lichess is only reachable by BEATING RKNUE9 (current
+bot: rapid 2655 / blitz 2595, 2026-12-19 snapshot) - every experiment
+below is judged vs RKNUE9 by SPRT (fresh seed), never by val/screen
+alone. One change at a time vs the v4 baseline (champion mix, sampling
+mat12/draw35, factorized FT, shared-PSQT material init, 2ep lr5e-4,
+val MAE119.3 sign15 .8152, screen 42.8%/63.3, SPRT@20ms -527).
+Rule: magnification of effort goes to experiments whose failure mode
+is named in advance. All runs under tools/watchdog.py.
+
+RE1. PER-BUCKET L2 HEAD (start here). RKNUE9's one structural advantage
+  we did not copy: its L2 (32x16) is replicated per output bucket;
+  RKE5's L2 (32x32 after concat) is shared, only the output row and
+  PSQT are per-bucket. Change: l2 weights [OB][16][2][32] + l2_bias
+  [OB][32], select by piece-count bucket at inference (zero extra
+  per-node cost beyond a pointer offset). Magic bump RKE5v2.
+  WTA: screen MAE < 60 AND sign15 > .84, then SPRT@20ms; promote-shape
+  if > -300 Elo, reject if <= v4 (-527) - capacity hypothesis dead.
+RE2. LAYER-STACKS-LITE. 4 FT tables chosen by piece-count band
+  (2-7, 8-14, 15-21, 22-32 pieces), SF16-style stacks at 1/2 scale.
+  Inference cost unchanged (one table active); update cost unchanged.
+  WTA: screen agreement gain >= +3pts at equal MAE, bench nps within
+  5% of v4; format bump + cross-checks as RE1.
+RE3. EPOCHS 4-6 + VAL GATE. v4 saw 2 epochs; RKNUE9 champion stack saw
+  effectively more via stacked curricula. Train 4 epochs champion mix,
+  checkpoint each epoch, evaluate val sign15 on oldposv8 specifically.
+  WTA: a checkpoint with sign15 >= .88 (RKNUE9: .902) exists; SPRT only
+  that checkpoint. Kill: sign15 plateaus <.85 by epoch 4 = capacity/
+  optimization ceiling, not epochs.
+RE4. LR SWEEP (the LINEAGE knob). 2M-row slices at lr 1e-4 / 3e-4 /
+  1e-3 / 2e-3, judge by val sign15 + material deltas (Q>=700cp,
+  R>=450cp in bps startpos probes). Pick winner for full runs.
+  WTA: one lr dominates on both metrics; if 1e-4 (champion value)
+  wins, v4's 5e-4 was part of the problem - retrain full at winner.
+RE5. L1 WIDTH 16 -> 32. Pairwise512 x32 (i8): doubles L1 dot cost
+  (~512*32 MACs/eval - measure nps). More FT mixing capacity.
+  WTA: bench nps >= 250k at d10 AND screen MAE < 58; kill if nps <200k
+  (speed tax eats eval gain at 20ms, both-TC rule).
+RE6. PAIRWISE WIDTH H=768 (384+384). M0a rejected dual-1024 (8.3x) and
+  priced dual-512 at 4.1x FT cost; 768 is the untested middle.
+  WTA: speed probe first (bench nps vs v4); only train if >= 220k nps.
+RE7. COMPLETE THE PHASE-2 DATA LIST. v4 mix omitted deep_elite_sf
+  (1.2M) and gensfen_relabel_full (3M SF13) from the lab's Data v1.
+  Add both at dose 1.0, everything else identical to v4.
+  WTA: val sign15 +>= .01 vs v4 at equal steps; SPRT only if screen
+  MAE < 60.
+RE8. TEST80 DOSE 16M (from 8M). K-series at H256 said 8M is the dose
+  (24M was -19); RKE5 capacity may absorb more. Single-change dose test.
+  WTA: val loss on t80-heldout improves vs 8M dose at equal epochs;
+  kill on regression (dose doctrine transfers).
+RE9. QUANTIZATION-AWARE FINE-TUNE. v4 quant gap max21cp/mean4.2 is
+  small but non-zero; fine-tune ONLY head params (l1/l2/out/psq) from
+  the dequantized v4 export at lr 2e-5 x1ep on champion mix, FT frozen.
+  WTA: quant gap max < 10cp and screen MAE not worse; SPRT if both.
+RE10. POST-HOC TEMPERATURE CALIBRATION. Fit scalar a,b on 80k val
+  (label ~ a*pred + b; v1 measured a=2.01): fold a into out_w/out_bias/
+  psq scales at export (free, no retrain). Test on v4 export directly.
+  WTA: depth8 SPRT vs uncalibrated v4 (self-play A/B) > -100 Elo
+  required to adopt; calibration that only helps val is rejected.
+RE11. MODEL SOUP. Retrain v4 recipe seed 42, average weights with v4
+  (float-space soup, then quantize). Lab precedent: camp_soup4 in the
+  RKNUE9 track. WTA: soup screen MAE < min(parents) - 3cp, else rejected
+  (soup of unlike minima usually fails; cheap to test).
+RE12. CURRICULUM CLEAN -> MIX. Pretrain 1ep oldposv8-only (clean SF
+  labels, best sign15 in v1 config) then fine-tune champion mix lr1e-4
+  x1ep (G1a shape but mixed second stage, NOT pure). WTA: sign15 on
+  oldpos >= .85 after stage 2 (no catastrophic forgetting), SPRT after.
+RE13. BATCH 8192 + LR COMPENSATION. Larger batch, lr x1.4, same epochs:
+  smoother sparse-FT updates, half the Adam steps. WTA: val loss at
+  equal rows-seen beats v4 by >= .0003, else keep 4096.
+RE14. SEARCH RECALIBRATION FOR RKE5 SCALE. RKE5 cp scale is compressed
+  vs RKNUE9 (futility/LMR/delta margins in search.rs assume champion
+  scale). Single-knob sweep: eval-scale multiplier in search only
+  (not net), values {1.0, 1.25, 1.5} x depth8 SPRT vs RKNUE9 fixed-net.
+  WTA: a multiplier gaining >= +80 Elo at depth8 (isolates the ~160
+  Elo movetime gap seen in v4) - if none, scale is not the issue.
+RE15. THREATS-LITE FEATURES. Pawn+knight attack features only (subset
+  of SF FullThreats): attacked-by-own-pawn/knight per square appended
+  to HalfKA (new PS types). Speed probe first (update cost), then
+  train. WTA: bench nps >= 200k and screen agreement +>=4pts vs v4;
+  full FullThreats only if lite proves the direction.
+Order of attack: RE1, RE4 (cheap, informs all), RE10 (free), RE3,
+RE7, RE12, RE11, RE9, RE14, RE2, RE5, RE13, RE8, RE6, RE15.
+================================================================================
 SHAKEYENGINE - ALPHAZERO-STYLE SELF-PLAY NN (LAST PRIORITY, added 2026-12-19)
 ================================================================================
 Status: LAST priority in this lab. Nothing here starts until every item
@@ -1505,3 +1590,65 @@ Name origin: "Shakey" - the bot that starts from zero shaking, no SF
 labels, no human games, learns chess by playing itself. If it ever
 beats its parent engine, the name will have been earned.
 ================================================================================
+
+
+Dev Notes:
+Hey! ShakeyEngine is being built in another repo, it won't be good, of course, since I can't run a NN 
+in this shitty old pc lol.
+But! I have some news. SPSA was uptaded, now it actually works I think, lmr is being updated. We need to train
+the SPSA with like, +2000 games, or more... thing to do in a night, huh? 
+Correction history must be added, we need everything to make this engine wayy better...
+"exp/d25a-sudden-death" is a bug i saw, and it needs to be solved.
+Anyway, we need ways to make sprt better, maybe use fastchess or cutechess (because their sprt will probably be better then ours)
+And! A question, is it better to train a SPSA with movetime we actually play, or nah? 
+H384, H512 and RKE5 are not promising, so for now, lets step back.
+There must be a way, a single way, to make this engine that nevers goes upwards gain some strength, even if we have to spend tons of days at it.
+
+Keep reading here, because i'll probably update dev notes once in a while.
+
+--- reply 2026-12-20 (night session, AI) ---
+- SPSA movetime Q: tune at 20ms (STC), verify at 100ms. Reason: params
+  (LMR/pruning margins) are mildly TC/depth-dependent, but 20ms buys
+  ~5-10x more games/hour = far less noisy gradient; SF practice is
+  STC-tune -> LTC-verify. Adopted params must pass SPRT@100ms vs the
+  previous set before shipping to the bot. If LTC verification fails,
+  retune at 50-100ms with fewer games/iters.
+- SPSA night1 LAUNCHED (watchdog, logs/spsa_night1.json): curated 14
+  knobs, 40 iters x 200 games = 8000 games @20ms, RKNUE9 net (bot's),
+  central exe. Defaults in spsa.py fixed (old mix_t80 exe was deleted).
+  Your lmr_table() rebuild per search is committed - SPSA's lmr knobs
+  now actually take effect per iteration without engine restart.
+- exp/d25a-sudden-death: SOLVED by cherry-pick onto current branch
+  (864606c). It was your fix sitting unmerged on a main-based branch;
+  current branch still had divisor 30 (600+0 games drained by ~move
+  190). Bench-neutral (TM only). Bot should pick it up next deploy.
+- RKE5/RE1: RE1 (per-bucket L2) implemented + smoke-passed, full run
+  PARKED per your note. Tree compiles, tests pass - resume any time.
+- fastchess/cutechess: NOT installed on this box (checked PATH/tools).
+  Our sprt.py is the same Wald LLR; fastchess would mainly buy
+  pentanomial statistics + opening-suite handling + speed. Optional
+  download later; not blocking.
+- Rule going forward: no builds/heavy runs while SPSA/SPRT is live
+  (movetime distortion), everything long under watchdog.
+
+CH1. CORRECTION HISTORY (eval correction tables, SF-style).
+  Hypothesis: static eval has systematic pawn-structure/material
+  biases search can learn online - corrhist is cheap Elo (SF gained
+  visibly at introduction; our search lacks it entirely).
+  Design v1 (pawn + non-pawn only):
+  - pawnCorr[2][16384]: key = pawn-structure zobrist (pawns +/- kings),
+    updated from search results at main-search nodes.
+  - nonPawnCorr[2][16384]: key = minor/major material zobrist.
+  - Apply at static eval: eval += (pawnCorr[c] + nonPawnCorr[c]) >> 10
+    (side-to-move indexed), clamped.
+  - Update (SF-like): on nodes where eval was used, err = best - eval;
+    corr += clamp(err * (1<<14) / (256 + |err|), ...) with per-table
+    decay via the standard (corr * (256-1) + delta*weight) >> 8 form;
+    fail-high nodes weighted higher. Exact constants at implementation
+    time, copied from SF behaviour notes, not invented.
+  - Keys: reuse zobrists already computed in search (verify during
+    implementation; Pos carries Board only today).
+  WTA: bench signature changes (expected - search path changes) with
+  zero crashes/perft intact; SPRT@20ms vs no-corrhist > 0 Elo to adopt,
+  then SPSA re-tune AFTER (corrhist shifts optimal pruning margins).
+  Order: SPSA night1 lands first (clean baseline), CH1 second.
