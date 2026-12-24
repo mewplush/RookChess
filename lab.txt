@@ -1658,6 +1658,38 @@ CH1. CORRECTION HISTORY (eval correction tables, SF-style).
     search completes, SF-style. Helper threads need their own tables
     or a shared atomic-free per-thread copy (follow conthist pattern
     at :809-811, cleared in clear()).
+  - SPSA night1 (2026-12-21, curated 14, 40x200 @20ms): avg params
+    verified @100ms SPRT: -9.6 Elo CI[-32,+13] NO DECISION (400g) ->
+    NOT adopted; defaults kept. CH1 proceeds on defaults.
+  - CH1 IMPLEMENTED 2026-12-22 (search.rs): zobrist pawn/nonpawn keys
+    in Pos (incremental in child(), incl. en-passant/promotion/king),
+    tables pawn_corr/nonpawn_corr [2][16384] scale 1024 applied in
+    eval() OUTSIDE the raw ecache, SF-style updates in node() after
+    search completes (bound-softened best, fail-high weight 2x),
+    toggle via Params corrhist_on (default 1). A/B = corrhist_on
+    1 vs 0. Pending: build+tests, bench signature (expected change),
+    SPRT@20ms gate.
+
+PT1. PYTORCH NNUE TRAINER (nettest-style, added 2026-12-22).
+  All big engines (SF/Lc0-derived pipelines) train in PyTorch now;
+  nettest (vondele/nettest) is the reference workflow: YAML recipes
+  (threats.yaml/testing.yaml), containerized local/CI/remote executors,
+  HF-hosted binpack data, nnue-pytorch trainer, fastchess testing,
+  12h-capped training steps with repetitions, built-in caching.
+  STORAGE REALITY (checked 2026-12-22): nettest big-net needs ~700GB
+  data+scratch; this box has C: 14.5GB free / D: 32.3GB free TOTAL.
+  Even a scaled-down binpack subset (10-20GB) does not fit alongside
+  the current corpus (D:\nnue-data already ~25GB). PTR requirements:
+  (a) free >= 60GB or external drive >= 100GB, (b) GPU >= 8GB VRAM
+  (README: >8GB needed; CPU fallback exists but ~10-50x slower),
+  (c) Docker with GPU passthrough.
+  Plan if gates met: clone nettest, write testing.yaml-shaped recipe
+  for RKE5 (Tier A arch/shrunk data), export via serialize ->
+  cross_check_eval gate (already have tools/cross_check_rke5.py),
+  SPRT vs RKNUE9. Until (a)+(b): PT1 stays PAPER ONLY - the Rust
+  trainer at 25M corpus is the ceiling (lab F39 decision stands).
+  WTA: decision record with measured free-space + GPU model; if go,
+  first checkpoint exports and passes cross_check within 60cp.
   WTA: bench signature changes (expected - search path changes) with
   zero crashes/perft intact; SPRT@20ms vs no-corrhist > 0 Elo to adopt,
   then SPSA re-tune AFTER (corrhist shifts optimal pruning margins).

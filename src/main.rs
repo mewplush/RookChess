@@ -25,7 +25,7 @@ struct Game {
 
 fn startpos() -> Game {
     let b = Board::default();
-    Game { pos: Pos { b, hm: 0 }, hist: vec![b.get_hash()] }
+    Game { pos: Pos::new(b, 0), hist: vec![b.get_hash()] }
 }
 
 /// Parses: `startpos [moves ...]` or `fen <6 fields> [moves ...]`
@@ -41,7 +41,7 @@ fn set_position(args: &[&str]) -> Option<Game> {
         }
         _ => return None,
     };
-    let mut pos = Pos { b: board, hm };
+    let mut pos = Pos::new(board, hm);
     let mut hist = vec![board.get_hash()];
     if args.get(next) == Some(&"moves") {
         for t in &args[next + 1..] {
