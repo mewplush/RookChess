@@ -157,8 +157,10 @@ pub mod params {
     static ASPIRATION_GROW_ADD: AtomicI32 = AtomicI32::new(4);
     static FALLING_MARGIN: AtomicI32 = AtomicI32::new(30);
     static HYBRID_MAT: AtomicI32 = AtomicI32::new(5000);
-    /// CH1 correction history on/off (1 = on). A/B knob for SPRT gating.
-    static CORRHIST_ON: AtomicI32 = AtomicI32::new(1);
+    /// CH1 correction history on/off. A/B knob. Default OFF after the
+    /// 2026-12-24 SPRT (-12 Elo CI[-37,+13] @400): re-enable only with
+    /// retuned update constants + a fresh gate.
+    static CORRHIST_ON: AtomicI32 = AtomicI32::new(0);
     static CONTHIST_W1: AtomicI32 = AtomicI32::new(0);
     static CONTHIST_W2: AtomicI32 = AtomicI32::new(0);
     static CAPHIST_W: AtomicI32 = AtomicI32::new(0);
