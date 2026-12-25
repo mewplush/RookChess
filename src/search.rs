@@ -143,13 +143,13 @@ pub mod params {
     static LMR_PV: AtomicI32 = AtomicI32::new(1);
     static LMR_IMPROVING: AtomicI32 = AtomicI32::new(1);
     static LMR_CHECK: AtomicI32 = AtomicI32::new(1);
-    static LMR_HIST_DIV: AtomicI32 = AtomicI32::new(8192);
+    static LMR_HIST_DIV: AtomicI32 = AtomicI32::new(10971); // SPSA atomic1 avg
     static QS_FUTILITY: AtomicI32 = AtomicI32::new(316);
     // RKENG2 (F38): Stockfish-16 ProbCut margins + capture-LMR divisor.
-    static PROBCUT_MARGIN: AtomicI32 = AtomicI32::new(242);
-    static PROBCUT_IMPROVING: AtomicI32 = AtomicI32::new(66);
+    static PROBCUT_MARGIN: AtomicI32 = AtomicI32::new(240); // SPSA atomic1 avg
+    static PROBCUT_IMPROVING: AtomicI32 = AtomicI32::new(52); // SPSA atomic1 avg
     static PROBCUT_ON: AtomicI32 = AtomicI32::new(1);
-    static PROBCUT_CHECK_MARGIN: AtomicI32 = AtomicI32::new(413);
+    static PROBCUT_CHECK_MARGIN: AtomicI32 = AtomicI32::new(446); // SPSA atomic1 avg
     static LMR_CAPTURE_DIV: AtomicI32 = AtomicI32::new(2);
     static ASPIRATION_DELTA: AtomicI32 = AtomicI32::new(18);
     static ASPIRATION_MAX: AtomicI32 = AtomicI32::new(300);
@@ -171,7 +171,7 @@ pub mod params {
     static RULE50_DIV: AtomicI32 = AtomicI32::new(189);
 
     static LMR_BASE: AtomicU64 = AtomicU64::new((0.75f64).to_bits());
-    static LMR_DIV: AtomicU64 = AtomicU64::new((2.25f64).to_bits());
+    static LMR_DIV: AtomicU64 = AtomicU64::new((1.528f64).to_bits()); // SPSA atomic1 avg, verified +10.7 Elo pooled @1600g 100ms
 
     #[inline]
     pub fn razor_depth() -> i32 { RAZOR_DEPTH.load(Ordering::Relaxed) }
