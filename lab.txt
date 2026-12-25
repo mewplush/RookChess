@@ -1690,6 +1690,29 @@ PT1. PYTORCH NNUE TRAINER (nettest-style, added 2026-12-22).
   trainer at 25M corpus is the ceiling (lab F39 decision stands).
   WTA: decision record with measured free-space + GPU model; if go,
   first checkpoint exports and passes cross_check within 60cp.
+  UPDATE 2026-12-25: ~500GB storage incoming (user). Unblocks PT1
+  PROVIDED a GPU >=8GB VRAM also exists (storage alone does not train;
+  CPU PyTorch at our scale is 10-50x slower than the Rust trainer per
+  epoch - nettest value is then data scale + GPU-step quality, not
+  speed). Layout plan for the new drive (call it E: until mounted):
+    E:\data\        binpack corpora (HF downloads, cached once)
+    E:\scratch\     checkpoints, logs, exports (nettest convention)
+    E:\corpus\      migrated TSVs (see migration list below)
+  Migration candidates (from D:\nnue-data, current ~10.3GB total):
+    MOVE: t80_full.tsv (2.35G), positions.tsv (3.77G, noisy - archive),
+          lich2018_eval*.tsv (6 files ~1.3G), evaldb.tsv (0.19G),
+          gensfen3m + gensfen_relabel_full (0.36G), deep_elite*.tsv,
+          chessmont_sf.tsv, puzzles_sf.tsv.
+    KEEP on D: screen_ref caches, logs.
+  PT1 scaled plan (fits 500GB with headroom, NOT the 700GB threats
+  recipe): one HF binpack dataset ~80-150GB (SF16-class data) ->
+  nnue-pytorch train RKE5 arch (tools/train_rke5.py already mirrors
+  rke5.rs; needs l2-per-bucket RE1 update - DONE in tools/train_rke5.py
+  2026-12-22) -> serialize export -> cross_check gate (60cp) ->
+  SPRT vs RKNUE9. GPU check + drive mount are the two unknowns;
+  everything else (export path, gates) already exists.
+  WTA (PT1-unlocked): drive mounted at E:, corpus migrated, GPU
+  model/VRAM recorded; first PyTorch checkpoint cross-checks.
   WTA: bench signature changes (expected - search path changes) with
   zero crashes/perft intact; SPRT@20ms vs no-corrhist > 0 Elo to adopt,
   then SPSA re-tune AFTER (corrhist shifts optimal pruning margins).
