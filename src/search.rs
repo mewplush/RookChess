@@ -161,6 +161,10 @@ pub mod params {
     /// 2026-12-24 SPRT (-12 Elo CI[-37,+13] @400): re-enable only with
     /// retuned update constants + a fresh gate.
     static CORRHIST_ON: AtomicI32 = AtomicI32::new(0);
+    /// CH1 retune knobs: update weight (decay on 256 scale), eval scale.
+    static CORRHIST_WEIGHT: AtomicI32 = AtomicI32::new(20);
+    static CORRHIST_SCALE: AtomicI32 = AtomicI32::new(1024);
+    static CORRHIST_GATE: AtomicI32 = AtomicI32::new(0);
     static CONTHIST_W1: AtomicI32 = AtomicI32::new(0);
     static CONTHIST_W2: AtomicI32 = AtomicI32::new(0);
     static CAPHIST_W: AtomicI32 = AtomicI32::new(0);
@@ -251,6 +255,12 @@ pub mod params {
     pub fn hybrid_mat() -> i32 { HYBRID_MAT.load(Ordering::Relaxed) }
     #[inline]
     pub fn corrhist_on() -> i32 { CORRHIST_ON.load(Ordering::Relaxed) }
+    #[inline]
+    pub fn corrhist_weight() -> i32 { CORRHIST_WEIGHT.load(Ordering::Relaxed) }
+    #[inline]
+    pub fn corrhist_scale() -> i32 { CORRHIST_SCALE.load(Ordering::Relaxed) }
+    #[inline]
+    pub fn corrhist_gate() -> i32 { CORRHIST_GATE.load(Ordering::Relaxed) }
     #[inline]
     pub fn conthist_w1() -> i32 { CONTHIST_W1.load(Ordering::Relaxed) }
     #[inline]
@@ -429,6 +439,18 @@ pub mod params {
                 let v = value.round() as i64;
                 CORRHIST_ON.store(v.clamp(0, 1) as i32, Ordering::Relaxed);
             }
+            "corrhist_weight" => {
+                let v = value.round() as i64;
+                CORRHIST_WEIGHT.store(v.clamp(1, 256) as i32, Ordering::Relaxed);
+            }
+            "corrhist_scale" => {
+                let v = value.round() as i64;
+                CORRHIST_SCALE.store(v.clamp(128, 8192) as i32, Ordering::Relaxed);
+            }
+            "corrhist_gate" => {
+                let v = value.round() as i64;
+                CORRHIST_GATE.store(v.clamp(0, 8) as i32, Ordering::Relaxed);
+            }
             "hybrid_mat" => {
                 let v = value.round() as i64;
                 HYBRID_MAT.store(v.clamp(0, 5000) as i32, Ordering::Relaxed);
@@ -506,6 +528,9 @@ pub mod params {
             "falling_margin" => Some(FALLING_MARGIN.load(Ordering::Relaxed) as f64),
             "hybrid_mat" => Some(HYBRID_MAT.load(Ordering::Relaxed) as f64),
             "corrhist_on" => Some(CORRHIST_ON.load(Ordering::Relaxed) as f64),
+            "corrhist_weight" => Some(CORRHIST_WEIGHT.load(Ordering::Relaxed) as f64),
+            "corrhist_scale" => Some(CORRHIST_SCALE.load(Ordering::Relaxed) as f64),
+            "corrhist_gate" => Some(CORRHIST_GATE.load(Ordering::Relaxed) as f64),
             "conthist_w1" => Some(CONTHIST_W1.load(Ordering::Relaxed) as f64),
             "conthist_w2" => Some(CONTHIST_W2.load(Ordering::Relaxed) as f64),
             "caphist_w" => Some(CAPHIST_W.load(Ordering::Relaxed) as f64),
@@ -522,7 +547,7 @@ pub mod params {
             "see_capture_depth", "see_capture_margin", "singular_min_depth", "singular_depth_margin", "singular_margin", "singular_multi_margin",
             "lmr_base", "lmr_div", "lmr_pv", "lmr_improving", "lmr_check", "lmr_hist_div",
             "qs_futility", "aspiration_delta", "aspiration_max", "aspiration_grow", "aspiration_grow_add", "falling_margin",
-            "hybrid_mat", "corrhist_on", "conthist_w1", "conthist_w2", "caphist_w", "rule50_div",
+            "hybrid_mat", "corrhist_on", "corrhist_weight", "corrhist_scale", "corrhist_gate", "conthist_w1", "conthist_w2", "caphist_w", "rule50_div",
             "probcut_margin", "probcut_improving", "probcut_check_margin", "lmr_capture_div", "probcut_on",
         ]
     }
@@ -983,7 +1008,7 @@ impl Searcher {
             let ci = if p.b.side_to_move() == Color::White { 0 } else { 1 };
             let c = self.pawn_corr[ci][(p.pk & CORR_MASK) as usize]
                 + self.nonpawn_corr[ci][(p.nk & CORR_MASK) as usize];
-            s = (s + c / CORR_SCALE).clamp(-MATE + 1, MATE - 1);
+            s = (s + c / params::corrhist_scale()).clamp(-MATE + 1, MATE - 1);
         }
         s
     }
@@ -998,11 +1023,12 @@ impl Searcher {
         }
         let ci = if p.b.side_to_move() == Color::White { 0 } else { 1 };
         let err = (best - stat).clamp(-400, 400);
-        let delta = (err * CORR_SCALE * weight / (256 + err.abs())).clamp(-CORR_CLAMP, CORR_CLAMP);
+        let w = (weight * params::corrhist_weight() / 20).clamp(1, 256);
+        let delta = (err * CORR_SCALE * w / (256 + err.abs())).clamp(-CORR_CLAMP, CORR_CLAMP);
         let pi = (p.pk & CORR_MASK) as usize;
         let ni = (p.nk & CORR_MASK) as usize;
-        self.pawn_corr[ci][pi] = (self.pawn_corr[ci][pi] * (256 - weight) + delta * weight) / 256;
-        self.nonpawn_corr[ci][ni] = (self.nonpawn_corr[ci][ni] * (256 - weight) + delta * weight) / 256;
+        self.pawn_corr[ci][pi] = (self.pawn_corr[ci][pi] * (256 - w) + delta * w) / 256;
+        self.nonpawn_corr[ci][ni] = (self.nonpawn_corr[ci][ni] * (256 - w) + delta * w) / 256;
     }
 
     fn hybrid_use_hce(b: &Board) -> bool {
@@ -1363,7 +1389,7 @@ impl Searcher {
         self.qbufs[ply] = quiets;
         // CH1 learning hook: throttled (every 8th node) so the branch and
         // table writes stay cheap; updates use the bound the node returned.
-        if params::corrhist_on() > 0 && excl.is_none() && (self.nodes & 7) == 0 {
+        if params::corrhist_on() > 0 && excl.is_none() && depth >= params::corrhist_gate() && (self.nodes & 7) == 0 {
             if let Ok(best) = r {
                 let stat = self.evals[ply];
                 if stat != NO_EVAL && best.abs() < MATE_BOUND {
@@ -1640,7 +1666,7 @@ impl Searcher {
             self.store(key, depth, best, bound, best_mv, ply);
             // CH1: teach correction tables from this node's outcome.
             // Fail-high nodes weigh double (SF); depth-0/statless nodes skip.
-            if !in_check && stat != NO_EVAL && depth > 0 {
+            if !in_check && stat != NO_EVAL && depth > params::corrhist_gate() {
                 let (value, weight) = if best >= beta {
                     ((best + beta) / 2, 2)
                 } else if best > a0 {
