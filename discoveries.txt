@@ -147,3 +147,4 @@ Format: [date time] ID name sha=... SPRT result / verdict.
 [2026-12-25 02:45] PIVOT: RKNUE9-track improvements (the live bot net) + data (RE7 ingredients: deep_elite + gensfen_relabel into champion stack via train.rs). RKE5 parked unless PT1/GPU unlocks.
 [2026-12-25 02:55] CH1 variants @20ms (200g each, workers2 - bot contention caveat): w20/gate0 -20.9 CI[-57,+15]; w60/gate2 -6.9 CI[-41,+26]. Neither adoptable. Clean 4-worker w60/gate2 400g running.
 [2026-12-25 02:55] LESSON: movetime SPRTs while bot runs (Threads=3) are polluted. Gate SPRTs must run bot-paused or depth-limited; note in lab.
+[2026-12-25 03:05] CH1 w60/gate2 CLEAN 4-worker @20ms 400g: +13.0 CI[-11,+38] LOS85 (workers2 run was -6.9 -> bot contention flipped sign, confirmed). Extended: 800g@20ms + 400g@100ms running.
