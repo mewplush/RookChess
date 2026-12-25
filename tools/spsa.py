@@ -69,6 +69,11 @@ ALL = [
     ("aspiration_grow",      2,    1,    10,    1,    True),
     ("aspiration_grow_add",  4,    0,    20,    1,    True),
     ("falling_margin",       30,   0,    200,   8,    True),
+    # RKENG2/F38 atomics (engine defaults in src/search.rs params).
+    ("probcut_margin",       242,  0,    600,   20,   True),
+    ("probcut_improving",    66,   0,    300,   10,   True),
+    ("probcut_check_margin", 413,  0,    800,   30,   True),
+    ("lmr_capture_div",      2,    1,    8,     1,    True),
 ]
 
 # Parameters that have historically mattered most; tuning all 36 at once needs
