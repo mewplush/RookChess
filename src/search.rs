@@ -160,11 +160,12 @@ pub mod params {
     /// CH1 correction history on/off. A/B knob. Default OFF after the
     /// 2026-12-24 SPRT (-12 Elo CI[-37,+13] @400): re-enable only with
     /// retuned update constants + a fresh gate.
+    /// CH1-v2 (2026-12-25): exact-only updates, SF16 weight form.
     static CORRHIST_ON: AtomicI32 = AtomicI32::new(0);
     /// CH1 retune knobs: update weight (decay on 256 scale), eval scale.
     static CORRHIST_WEIGHT: AtomicI32 = AtomicI32::new(20);
     static CORRHIST_SCALE: AtomicI32 = AtomicI32::new(1024);
-    static CORRHIST_GATE: AtomicI32 = AtomicI32::new(0);
+    static CORRHIST_GATE: AtomicI32 = AtomicI32::new(2);
     static CONTHIST_W1: AtomicI32 = AtomicI32::new(0);
     static CONTHIST_W2: AtomicI32 = AtomicI32::new(0);
     static CAPHIST_W: AtomicI32 = AtomicI32::new(0);
@@ -1017,18 +1018,24 @@ impl Searcher {
     /// `best` is the node value (after bound softening below), `stat` the
     /// raw static eval used at this node. Updates are skipped for mate-ish
     /// scores and when CH1 is off.
-    fn corr_update(&mut self, p: &Pos, best: i32, stat: i32, weight: i32) {
+    /// CH1-v2: SF16-style update. `best` is the node's EXACT value (only
+    /// exact-bound completions call this), `stat` the raw static eval,
+    /// `depth` the remaining depth (weight = 1 + depth).
+    /// correction += clamp(err * 1024 * weight / (256 + |err|)) with the
+    /// table value decayed by 255/256 each update (SF's `*255/256` form),
+    /// so deeper nodes teach more and stale entries fade.
+    fn corr_update(&mut self, p: &Pos, best: i32, stat: i32, depth: i32) {
         if params::corrhist_on() == 0 || stat == NO_EVAL || best.abs() >= MATE_BOUND {
             return;
         }
         let ci = if p.b.side_to_move() == Color::White { 0 } else { 1 };
         let err = (best - stat).clamp(-400, 400);
-        let w = (weight * params::corrhist_weight() / 20).clamp(1, 256);
-        let delta = (err * CORR_SCALE * w / (256 + err.abs())).clamp(-CORR_CLAMP, CORR_CLAMP);
+        let w = params::corrhist_weight() * (1 + depth.max(0));
+        let delta = err * CORR_SCALE * w / (256 + err.abs());
         let pi = (p.pk & CORR_MASK) as usize;
         let ni = (p.nk & CORR_MASK) as usize;
-        self.pawn_corr[ci][pi] = (self.pawn_corr[ci][pi] * (256 - w) + delta * w) / 256;
-        self.nonpawn_corr[ci][ni] = (self.nonpawn_corr[ci][ni] * (256 - w) + delta * w) / 256;
+        self.pawn_corr[ci][pi] = (self.pawn_corr[ci][pi] * 255 / 256 + delta).clamp(-CORR_CLAMP, CORR_CLAMP);
+        self.nonpawn_corr[ci][ni] = (self.nonpawn_corr[ci][ni] * 255 / 256 + delta).clamp(-CORR_CLAMP, CORR_CLAMP);
     }
 
     fn hybrid_use_hce(b: &Board) -> bool {
@@ -1387,18 +1394,6 @@ impl Searcher {
         let r = self.node(p, depth, alpha, beta, ply, nul, excl, &mut list, &mut quiets);
         self.bufs[ply] = list;
         self.qbufs[ply] = quiets;
-        // CH1 learning hook: throttled (every 8th node) so the branch and
-        // table writes stay cheap; updates use the bound the node returned.
-        if params::corrhist_on() > 0 && excl.is_none() && depth >= params::corrhist_gate() && (self.nodes & 7) == 0 {
-            if let Ok(best) = r {
-                let stat = self.evals[ply];
-                if stat != NO_EVAL && best.abs() < MATE_BOUND {
-                    let weight = if best >= beta { 2 } else { 1 };
-                    let value = if best >= beta { (best + beta) / 2 } else { best };
-                    self.corr_update(p, value, stat, weight);
-                }
-            }
-        }
         r
     }
 
@@ -1664,18 +1659,10 @@ impl Searcher {
         if excl.is_none() {
             let bound = if best >= beta { Bound::Lower } else if best > a0 { Bound::Exact } else { Bound::Upper };
             self.store(key, depth, best, bound, best_mv, ply);
-            // CH1: teach correction tables from this node's outcome.
-            // Fail-high nodes weigh double (SF); depth-0/statless nodes skip.
-            if !in_check && stat != NO_EVAL && depth > params::corrhist_gate() {
-                let (value, weight) = if best >= beta {
-                    ((best + beta) / 2, 2)
-                } else if best > a0 {
-                    (best, 1)
-                } else {
-                    // Upper bound: blend toward alpha to limit damage (SF-like).
-                    ((best + alpha) / 2, 1)
-                };
-                self.corr_update(p, value, stat, weight);
+            // CH1-v2: learn ONLY from exact-bound completions (best inside
+            // the window), where `best` is a true value, not a bound guess.
+            if bound == Bound::Exact && !in_check && stat != NO_EVAL && depth >= params::corrhist_gate() {
+                self.corr_update(p, best, stat, depth);
             }
         }
         Ok(best)
