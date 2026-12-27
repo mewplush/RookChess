@@ -81,7 +81,7 @@ fn main() {
         // Quiet filter: normal moves only, and destination unoccupied
         // (no capture). Castle-to-rook encoding lands on own rook, so it
         // is excluded by the occupancy test too.
-        if e.mv.mtype() != MoveType::Normal || pos.occupied().contains(e.mv.to()) {
+        if e.mv.mtype() != MoveType::Normal || pos.occupied().is_set(e.mv.to().index()) {
             continue;
         }
         let fen = match pos.fen() {
