@@ -36,7 +36,7 @@ from statistics import median
 
 ROOT = Path(__file__).resolve().parent.parent
 SF16 = r"D:\training_data_nnue\stockfish-windows-x86-64.exe"
-FEB = Path(r"F:\corpus\lich2018_02_eval.tsv")
+FEB = Path(r"F:\rookchess\corpus\lich2018_02_eval.tsv")
 STRIDE = 1800  # sample every STRIDE-th line of the Feb file
 
 # Champion + candidates/controls with known SPRT verdicts (see discoveries).
@@ -130,7 +130,7 @@ def main():
     ap.add_argument("--depth", type=int, default=10, help="candidate search depth")
     ap.add_argument("--ref-depth", type=int, default=12, help="SF16 reference depth")
     ap.add_argument("--workers", type=int, default=4)
-    ap.add_argument("--ref-cache", default=r"F:\scratch\screen_ref_feb_d12.tsv")
+    ap.add_argument("--ref-cache", default=r"F:\rookchess\scratch\screen_ref_feb_d12.tsv")
     ap.add_argument("--only", default=None, help="comma-separated engine names to screen")
     args = ap.parse_args()
 

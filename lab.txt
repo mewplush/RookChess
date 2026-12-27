@@ -1717,3 +1717,18 @@ PT1. PYTORCH NNUE TRAINER (nettest-style, added 2026-12-22).
   zero crashes/perft intact; SPRT@20ms vs no-corrhist > 0 Elo to adopt,
   then SPSA re-tune AFTER (corrhist shifts optimal pruning margins).
   Order: SPSA night1 lands first (clean baseline), CH1 second.
+
+FULL-DATA FINAL TRAIN (added 2026-12-27, user directive).
+  After the path tests settle (RKNUE9-track vs RKE5, stacked vs
+  fine-tune), train the final net on ALL data converted to TSV:
+  every master binpack in F:\\rookchess\\data fully converted with
+  binpack2tsv (no keep cap, quiet filter only), plus the champion
+  corpus (oldposv8, lich2018, chessmont, test80, deep_elite,
+  gensfen relabel) - one mixed run, champion sampling, 2 epochs.
+  This is the "best engine" candidate by construction: most data,
+  proven recipe. RKE5 variant only if its gate ever passes at
+  slice scale; otherwise RKNUE9 arch.
+  Storage layout (2026-12-27): everything under F:\\rookchess\\
+  (data\\, corpus\\, scratch\\) - migrated from F:\\data etc.
+  WTA: full TSV set on disk (row counts recorded), one training run,
+  SPRT vs RKNUE9 @20ms + @100ms; promote only on pooled-positive.
