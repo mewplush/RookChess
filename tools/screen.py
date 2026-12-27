@@ -111,7 +111,9 @@ def default_engines(only=None):
             ("rke5_v1", ROOT / "engines" / "rke5_v1"),
             ("rke5_v3", ROOT / "engines" / "rke5_v3"),
             ("rke5_v4", ROOT / "engines" / "rke5_v4"),
-            ("rke5_re1", ROOT / "engines" / "rke5_re1")]
+            ("rke5_re1", ROOT / "engines" / "rke5_re1"),
+            ("rke5_lc0s", ROOT / "engines" / "rke5_lc0s"),
+            ("rke5_big1", ROOT / "engines" / "rke5_big1")]
     for name in KEEP:
         d = ROOT / "engines" / name
         if (d / "nnue.bin").exists():
