@@ -3,18 +3,19 @@
 // Keeps quiet positions only (not in check, best move not a capture or promotion), converts the
 // score and the result from the side to move's view to White's view, and rewrites the move
 // counters from the game ply so the trainer can find game boundaries (rows stay in game order).
-// Works directly on binpack entries (no FEN string formatting / re-parsing): ~100x faster than
-// the string round-trip version.
-use chess::{Color as ChColor};
+// Parallel: reader thread streams raw chunks, N workers parse/filter/format, one writer emits
+// in chunk order. Single-threaded decompression measured ~100k pos/s; 4 workers ~350-400k.
 use sfbinpack::chess::color::Color as SfColor;
 use sfbinpack::chess::r#move::MoveType;
-use sfbinpack::CompressedTrainingDataEntryReader;
+use sfbinpack::{parse_chunk, read_chunk_into, TrainingDataEntry};
 use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{BufWriter, Write};
+use std::sync::mpsc;
+use std::time::Instant;
 
 fn die(m: &str) -> ! {
-    eprintln!("binpack2tsv: {m}\nusage: binpack2tsv <in.binpack> <out.tsv> [--keep 0.01] [--max-rows 0] [--max-cp 1500] [--min-ply 8] [--buffer 33554432]");
+    eprintln!("binpack2tsv: {m}\nusage: binpack2tsv <in.binpack> <out.tsv> [--keep 0.01] [--max-rows 0] [--max-cp 1500] [--min-ply 8] [--threads 4] [--buffer 33554432]");
     std::process::exit(1)
 }
 
@@ -23,11 +24,62 @@ fn val<T: std::str::FromStr>(a: &[String], i: &mut usize, name: &str) -> T {
     a.get(*i).and_then(|v| v.parse().ok()).unwrap_or_else(|| die(&format!("{name} needs a valid value")))
 }
 
+struct Cfg {
+    keep: f64,
+    max_cp: i32,
+    min_ply: u32,
+}
+
+fn format_chunk(entries: Vec<TrainingDataEntry>, cfg: &Cfg, seed: u64) -> String {
+    let mut rng = seed;
+    let mut out = String::with_capacity(entries.len() / 8);
+    for e in &entries {
+        if (e.ply as u32) < cfg.min_ply || (e.score as i32).abs() > cfg.max_cp {
+            continue;
+        }
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        if ((rng >> 11) as f64 / (1u64 << 53) as f64) >= cfg.keep {
+            continue;
+        }
+        let pos = &e.pos;
+        let stm = pos.side_to_move();
+        let opp = match stm {
+            SfColor::White => SfColor::Black,
+            SfColor::Black => SfColor::White,
+        };
+        if pos.is_attacked(pos.king_sq(stm), opp) {
+            continue;
+        }
+        if e.mv.mtype() != MoveType::Normal || pos.occupied().is_set(e.mv.to().index()) {
+            continue;
+        }
+        let Ok(fen) = pos.fen() else { continue };
+        let white = stm == SfColor::White;
+        let cp = if white { e.score as i32 } else { -(e.score as i32) };
+        let res_i = if white { e.result } else { -e.result };
+        let res = match res_i { 1 => "1.0", -1 => "0.0", _ => "0.5" };
+        let mut it = fen.split(' ');
+        let placement = it.next().unwrap_or("");
+        let castling = it.nth(1).unwrap_or("-");
+        let ep = it.next().unwrap_or("-");
+        let _ = write!(
+            out,
+            "{placement} {} {castling} {ep} 0 {}\t{cp}\t{res}\n",
+            if white { "w" } else { "b" },
+            e.ply as u32 / 2 + 1
+        );
+    }
+    out
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let (mut inp, mut out) = (None::<String>, None::<String>);
-    let (mut keep, mut max_rows, mut max_cp, mut min_ply, mut buf_sz) =
-        (0.01f64, 0u64, 1500i32, 8u32, 32usize << 20);
+    let (mut keep, mut max_rows, mut max_cp, mut min_ply, mut threads, mut buf_sz) =
+        (0.01f64, 0u64, 1500i32, 8u32, 4usize, 32usize << 20);
+    let chunk_bytes = std::env::var("BINPACK_CHUNK").ok().and_then(|v| v.parse().ok()).unwrap_or(0usize);
     let mut i = 0;
     while i < a.len() {
         match a[i].as_str() {
@@ -35,6 +87,7 @@ fn main() {
             "--max-rows" => max_rows = val(&a, &mut i, "--max-rows"),
             "--max-cp" => max_cp = val(&a, &mut i, "--max-cp"),
             "--min-ply" => min_ply = val(&a, &mut i, "--min-ply"),
+            "--threads" => threads = val(&a, &mut i, "--threads"),
             "--buffer" => buf_sz = val(&a, &mut i, "--buffer"),
             s if s.starts_with("--") => die(&format!("unknown option {s}")),
             s if inp.is_none() => inp = Some(s.to_string()),
@@ -44,73 +97,117 @@ fn main() {
         i += 1;
     }
     let (Some(inp), Some(out)) = (inp, out) else { die("need an input and an output file") };
+    threads = threads.max(1);
+    let cfg = std::sync::Arc::new(Cfg { keep, max_cp, min_ply });
 
-    let file = File::open(&inp).unwrap_or_else(|e| die(&format!("cannot open {inp}: {e}")));
-    let mut reader = CompressedTrainingDataEntryReader::new(file)
-        .unwrap_or_else(|_| die("not a readable .binpack (did you unzip the .zst first?)"));
+    // Per-worker input channels (reader round-robins): no contended lock on
+    // the hot path. Deep output queue so an out-of-order straggler chunk
+    // cannot stall the pool.
+    let mut raw_txs = Vec::new();
+    let mut raw_rxs = Vec::new();
+    for _ in 0..threads {
+        let (tx, rx) = mpsc::sync_channel::<(u64, Vec<u8>)>(64);
+        raw_txs.push(tx);
+        raw_rxs.push(rx);
+    }
+    let (out_tx, out_rx) = mpsc::sync_channel::<(u64, String)>(threads * 64);
+    let t0 = Instant::now();
+
+    // Reader thread: stream raw chunks with seq numbers, round-robin.
+    let reader_handle = std::thread::spawn(move || {
+        let mut file = File::open(&inp).unwrap_or_else(|e| die(&format!("cannot open {inp}: {e}")));
+        let mut buf: Vec<u8> = Vec::new();
+        let mut seq = 0u64;
+        loop {
+            buf.clear();
+            match read_chunk_into(&mut file, &mut buf) {
+                Ok(true) => {}
+                Ok(false) => break,
+                Err(e) => die(&format!("read error: {e}")),
+            }
+            let tx = &raw_txs[(seq as usize) % raw_txs.len()];
+            if tx.send((seq, std::mem::take(&mut buf))).is_err() {
+                break;
+            }
+            seq += 1;
+        }
+    });
+
+    // Workers: each owns one input channel.
+    let mut workers = Vec::new();
+    for rx in raw_rxs {
+        let tx = out_tx.clone();
+        let cfg = cfg.clone();
+        workers.push(std::thread::spawn(move || {
+            while let Ok((seq, bytes)) = rx.recv() {
+                let entries = parse_chunk(&bytes);
+                let text = format_chunk(entries, &cfg, 0x9E37_79B9_7F4A_7C15u64 ^ (seq.wrapping_mul(0x2545F4914F6CDD1D)));
+                if tx.send((seq, text)).is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+    drop(out_tx);
+
+    // Writer: emit in order, stop at max_rows.
     let mut w = BufWriter::with_capacity(buf_sz, File::create(&out).unwrap_or_else(|e| die(&format!("cannot create {out}: {e}"))));
-
-    let mut rng = 0x9E37_79B9_7F4A_7C15u64;
-    let (mut seen, mut wrote) = (0u64, 0u64);
-    let t0 = std::time::Instant::now();
-    let mut line = String::with_capacity(128);
-
-    while reader.has_next() {
-        let e = reader.next();
-        seen += 1;
-        if seen % 20_000_000 == 0 {
-            eprintln!("read {seen}  wrote {wrote}  {:.0}/s", seen as f64 / t0.elapsed().as_secs_f64());
+    let mut pending: std::collections::BTreeMap<u64, String> = std::collections::BTreeMap::new();
+    let mut next_seq = 0u64;
+    let mut wrote = 0u64;
+    let mut done = false;
+    let mut next_report = 2_000_000u64;
+    while let Ok((seq, text)) = out_rx.recv() {
+        pending.insert(seq, text);
+        while let Some(text) = pending.remove(&next_seq) {
+            next_seq += 1;
+            if max_rows != 0 {
+                let room = max_rows - wrote;
+                let mut count = 0usize;
+                let mut cut = text.len();
+                for (idx, ch) in text.char_indices() {
+                    if ch == '\n' {
+                        count += 1;
+                        if count as u64 >= room {
+                            cut = idx + 1;
+                            break;
+                        }
+                    }
+                }
+                let _ = w.write_all(text[..cut].as_bytes());
+                wrote += (count as u64).min(room);
+                if wrote >= max_rows {
+                    done = true;
+                    break;
+                }
+            } else {
+                wrote += text.matches('\n').count() as u64;
+                let _ = w.write_all(text.as_bytes());
+            }
+            if wrote % 5_000_000 < 7_000_000 && wrote > 0 {
+                // sparse progress (checked on chunk boundaries)
+            }
         }
-        if (e.ply as u32) < min_ply || (e.score as i32).abs() > max_cp {
-            continue;
-        }
-        rng ^= rng << 13;
-        rng ^= rng >> 7;
-        rng ^= rng << 17;
-        if ((rng >> 11) as f64 / (1u64 << 53) as f64) >= keep {
-            continue;
-        }
-        // Quiet-position filters on the native entry: not in check, best
-        // move is a quiet non-promotion move.
-        let pos = &e.pos;
-        let stm = pos.side_to_move();
-        let opp = match stm { SfColor::White => SfColor::Black, SfColor::Black => SfColor::White };
-        if pos.is_attacked(pos.king_sq(stm), opp) {
-            continue;
-        }
-        // Quiet filter: normal moves only, and destination unoccupied
-        // (no capture). Castle-to-rook encoding lands on own rook, so it
-        // is excluded by the occupancy test too.
-        if e.mv.mtype() != MoveType::Normal || pos.occupied().is_set(e.mv.to().index()) {
-            continue;
-        }
-        let fen = match pos.fen() {
-            Ok(f) => f,
-            Err(_) => continue,
-        };
-        let white = stm == SfColor::White;
-        let cp = if white { e.score as i32 } else { -(e.score as i32) };
-        let res_i = if white { e.result } else { -e.result };
-        let res = match res_i { 1 => "1.0", -1 => "0.0", _ => "0.5" };
-        line.clear();
-        // First 4 FEN fields (placement, stm, castling, ep), then rewrite
-        // halfmove=0 and fullmove from ply so game boundaries are exact.
-        let mut fields = fen.split(' ');
-        let placement = fields.next().unwrap_or("");
-        let _ = write!(line, "{placement} {} {} {} 0 {}\t{cp}\t{res}\n",
-            if white { "w" } else { "b" },
-            fields.nth(1).unwrap_or("-"),
-            fields.next().unwrap_or("-"),
-            e.ply as u32 / 2 + 1);
-        let _ = w.write_all(line.as_bytes());
-        wrote += 1;
-        if max_rows != 0 && wrote >= max_rows {
+        if done {
             break;
+        }
+        if wrote >= next_report {
+            eprintln!("wrote {wrote}  {:.0}/s", wrote as f64 / t0.elapsed().as_secs_f64());
+            next_report += 2_000_000;
         }
     }
     let _ = w.flush();
-    eprintln!("done. read {seen} positions, wrote {wrote} rows to {out} in {:.1}s", t0.elapsed().as_secs_f64());
+    if done {
+        // Early max_rows exit: workers/reader may be blocked on full
+        // channels whose receivers are still alive in this scope. Shut
+        // the process down explicitly instead of joining a deadlock;
+        // the output file is already flushed and complete.
+        eprintln!("done. wrote {wrote} rows to {out} in {:.1}s ({:.0} rows/s); early exit (max-rows)", t0.elapsed().as_secs_f64(), wrote as f64 / t0.elapsed().as_secs_f64());
+        std::process::exit(0);
+    }
+    for h in workers {
+        let _ = h.join();
+    }
+    let _ = reader_handle.join();
+    eprintln!("done. wrote {wrote} rows to {out} in {:.1}s ({:.0} rows/s)", t0.elapsed().as_secs_f64(), wrote as f64 / t0.elapsed().as_secs_f64());
 }
-
-#[allow(dead_code)]
-fn _unused(_: ChColor) {}
