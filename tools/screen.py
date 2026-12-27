@@ -23,7 +23,7 @@ protocol and was discarded.
 
 Usage:
   python tools/screen.py [--positions 1200] [--depth 10] [--ref-depth 12]
-      [--workers 4] [--ref-cache D:/nnue-data/screen_ref_feb_d12.tsv]
+      [--workers 4] [--ref-cache F:/nnue-data/screen_ref_feb_d12.tsv]
       [--only NAME,NAME]
 Reference (SF16 @ref-depth) is cached to the ref-cache file.
 """
@@ -36,7 +36,7 @@ from statistics import median
 
 ROOT = Path(__file__).resolve().parent.parent
 SF16 = r"D:\training_data_nnue\stockfish-windows-x86-64.exe"
-FEB = Path(r"D:\nnue-data\lich2018_02_eval.tsv")
+FEB = Path(r"F:\corpus\lich2018_02_eval.tsv")
 STRIDE = 1800  # sample every STRIDE-th line of the Feb file
 
 # Champion + candidates/controls with known SPRT verdicts (see discoveries).
@@ -128,7 +128,7 @@ def main():
     ap.add_argument("--depth", type=int, default=10, help="candidate search depth")
     ap.add_argument("--ref-depth", type=int, default=12, help="SF16 reference depth")
     ap.add_argument("--workers", type=int, default=4)
-    ap.add_argument("--ref-cache", default=r"D:\nnue-data\screen_ref_feb_d12.tsv")
+    ap.add_argument("--ref-cache", default=r"F:\scratch\screen_ref_feb_d12.tsv")
     ap.add_argument("--only", default=None, help="comma-separated engine names to screen")
     args = ap.parse_args()
 
