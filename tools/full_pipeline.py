@@ -30,6 +30,10 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = r"F:\rookchess\data"
 TSV = os.path.join(DATA, "tsv")
+# Overflow: completed .zst files may be relocated here when F: runs low
+# (currently full_multinet.tsv.zst). Done-checks accept either location;
+# training reads the D: path for relocated files.
+ALT_TSV = r"D:\rookchess\data\tsv"
 
 CATALOG = {
     "T60T70wIsRightFarseer.binpack": 32981564118,
@@ -78,9 +82,19 @@ def main():
         marker = zst_path + ".done.json"
         part = zst_path + ".part"
 
-        if os.path.exists(marker) and os.path.exists(zst_path):
-            log(f"{key}: already done (marker), skipping")
-            results[key] = json.load(open(marker, encoding="utf-8"))
+        done_marker = None
+        for base in (TSV, ALT_TSV):
+            cand_zst = os.path.join(base, zst_name)
+            cand_marker = cand_zst + ".done.json"
+            if os.path.exists(cand_zst) and os.path.exists(cand_marker):
+                done_marker = cand_marker
+                if base == ALT_TSV:
+                    log(f"{key}: already done (marker in alt dir {base}), skipping")
+                break
+        if done_marker is not None:
+            if done_marker == marker:
+                log(f"{key}: already done (marker), skipping")
+            results[key] = json.load(open(done_marker, encoding="utf-8"))
             if os.path.exists(bin_path):
                 os.remove(bin_path)
                 log(f"{key}: deleted leftover binpack after marker")
@@ -90,20 +104,20 @@ def main():
             os.remove(part)
             log(f"{key}: discarded stale .part")
 
-        # lc0d-style pre-verified file: zst exists, binpack gone, no marker.
-        # (Only lc0d, handled outside STEPS, should ever look like this.)
-        if not os.path.exists(bin_path):
-            if not redownload:
-                log(f"{key}: FAIL binpack missing and not a redownload dataset; stopping")
-                return 1
-        elif redownload:
+        # Redownload datasets: a missing binpack (the common case - originals
+        # were deleted after the corrupt conversions) must trigger the
+        # download, not fall through to conversion. (Bug found 2026-12-29:
+        # the elif chain skipped the download entirely for t60/pv/dfrc.)
+        if redownload:
             want = CATALOG[bin_name]
-            have = os.path.getsize(bin_path)
-            if have == want:
-                log(f"{key}: binpack already at catalog size ({have} bytes), skipping download")
+            if os.path.exists(bin_path) and os.path.getsize(bin_path) == want:
+                log(f"{key}: binpack already at catalog size ({want} bytes), skipping download")
             else:
-                log(f"{key}: binpack size {have} != catalog {want} (corrupt splice); deleting and re-downloading")
-                os.remove(bin_path)
+                if os.path.exists(bin_path):
+                    log(f"{key}: binpack size {os.path.getsize(bin_path)} != catalog {want} (corrupt splice); deleting and re-downloading")
+                    os.remove(bin_path)
+                else:
+                    log(f"{key}: binpack missing; downloading fresh ({want} bytes)")
                 if free_gb() < want / 1e9 + 15:
                     log(f"{key}: FAIL insufficient free space ({free_gb():.1f} GB) for download; stopping")
                     return 1
@@ -112,7 +126,7 @@ def main():
                     log(f"{key}: FAIL download rc={rc}; stopping")
                     return rc
         elif not os.path.exists(bin_path):
-            log(f"{key}: FAIL binpack missing; stopping")
+            log(f"{key}: FAIL binpack missing and not a redownload dataset; stopping")
             return 1
 
         if free_gb() < 15:
@@ -147,8 +161,9 @@ def main():
     log("=== PIPELINE SUMMARY ===")
     tot_rows = 0
     for key, bin_name, zst_name, _r, _c in STEPS:
-        marker = os.path.join(TSV, zst_name + ".done.json")
-        if os.path.exists(marker):
+        marker = next((os.path.join(b, zst_name + ".done.json") for b in (TSV, ALT_TSV)
+                       if os.path.exists(os.path.join(b, zst_name + ".done.json"))), None)
+        if marker:
             r = json.load(open(marker, encoding="utf-8"))
             tot_rows += r["streamed_rows"]
             log(f"  {key:12s} rows={r['streamed_rows']:>13,} zstGB={r['zst_bytes'] / 1e9:7.1f}")
