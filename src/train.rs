@@ -33,6 +33,7 @@ use chess::{Board, Color};
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
+use std::process::{Child, Command, Stdio};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::mpsc;
@@ -971,7 +972,9 @@ struct MixStats {
 /// `src` salts every hash so two files never share a split pattern, while file 0
 /// splits exactly as a single-file run always did.
 struct RowReader {
-    rd: BufReader<File>,
+    rd: Box<dyn BufRead + Send>,
+    // Decompressor child for .zst sources; killed/reaped on drop. None for plain TSV.
+    child: Option<Child>,
     line: String,
     limit: usize,
     src: u8,
@@ -996,11 +999,62 @@ struct Row {
     fen_len: usize,
 }
 
+/// Streams a .zst file to stdout chunk by chunk (the trainer's stdin side).
+/// BrokenPipe simply means the trainer stopped early (--limit); exit quietly.
+const ZSTD_CAT_PY: &str = r##"
+import os, sys
+try:
+    import zstandard
+except ImportError:
+    sys.stderr.write("zstandard module missing: pip install zstandard\n")
+    raise SystemExit(4)
+src = open(sys.argv[1], "rb")
+dec = zstandard.ZstdDecompressor().stream_reader(src)
+try:
+    while True:
+        chunk = dec.read(1 << 20)
+        if not chunk:
+            break
+        view = memoryview(chunk)
+        while view:
+            view = view[os.write(1, view):]
+except BrokenPipeError:
+    pass
+"##;
+
+impl Drop for RowReader {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
 impl RowReader {
     fn open(path: &Path, limit: usize, src: u8, keep: f64, draw_keep: f64, sampling: Sampling, epoch: u64) -> Self {
-        let f = File::open(path).unwrap_or_else(|e| die(&format!("cannot open {}: {e}", path.display())));
+        // .zst sources stream through a python zstandard decompressor child so
+        // the full corpus fits on disk compressed (~4-5x smaller than TSV).
+        // Set ROOK_ZSTD_PYTHON to the interpreter if "python" is not on PATH.
+        let (rd, child): (Box<dyn BufRead + Send>, Option<Child>) =
+            if path.extension().and_then(|e| e.to_str()) == Some("zst") {
+                let python = std::env::var("ROOK_ZSTD_PYTHON").unwrap_or_else(|_| "python".to_string());
+                let mut child = Command::new(&python)
+                    .args(["-c", ZSTD_CAT_PY, &path.to_string_lossy()])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::inherit())
+                    .spawn()
+                    .unwrap_or_else(|e| die(&format!("cannot start zstd decompressor ({python}) for {}: {e}; set ROOK_ZSTD_PYTHON", path.display())));
+                let stdout = child.stdout.take().expect("decompressor stdout");
+                (Box::new(BufReader::with_capacity(1 << 20, stdout)), Some(child))
+            } else {
+                let f = File::open(path).unwrap_or_else(|e| die(&format!("cannot open {}: {e}", path.display())));
+                (Box::new(BufReader::with_capacity(1 << 20, f)), None)
+            };
         Self {
-            rd: BufReader::with_capacity(1 << 20, f),
+            rd,
+            child,
             line: String::with_capacity(256),
             limit, src, keep, draw_keep, sampling, epoch,
             seen: 0, game: 0, prev_move: 0, prev_result: 255,

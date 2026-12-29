@@ -10,7 +10,8 @@ use sfbinpack::chess::r#move::MoveType;
 use sfbinpack::{parse_chunk, read_chunk_into, TrainingDataEntry};
 use std::fmt::Write as _;
 use std::fs::File;
-use std::io::{BufWriter, Write};
+use std::io::{BufWriter, Seek, SeekFrom, Write};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::time::Instant;
 
@@ -114,16 +115,31 @@ fn main() {
     let t0 = Instant::now();
 
     // Reader thread: stream raw chunks with seq numbers, round-robin.
+    // A read error must NOT exit the process here: workers may still hold
+    // queued chunks that the writer has not emitted yet, and process::exit
+    // would silently discard them. Record the error position and stop;
+    // main decides completeness from how many bytes follow the bad chunk.
+    let read_failed = std::sync::Arc::new(AtomicBool::new(false));
+    let read_fail_pos = std::sync::Arc::new(AtomicU64::new(0));
+    let input_len = std::fs::metadata(&inp).map(|m| m.len()).unwrap_or(0);
+    let reader_failed = read_failed.clone();
+    let reader_fail_pos = read_fail_pos.clone();
     let reader_handle = std::thread::spawn(move || {
         let mut file = File::open(&inp).unwrap_or_else(|e| die(&format!("cannot open {inp}: {e}")));
         let mut buf: Vec<u8> = Vec::new();
         let mut seq = 0u64;
         loop {
             buf.clear();
+            let chunk_start = file.stream_position().unwrap_or(0);
             match read_chunk_into(&mut file, &mut buf) {
                 Ok(true) => {}
                 Ok(false) => break,
-                Err(e) => die(&format!("read error: {e}")),
+                Err(e) => {
+                    eprintln!("binpack2tsv: read error at chunk {seq} offset {chunk_start}: {e}");
+                    reader_fail_pos.store(chunk_start, Ordering::SeqCst);
+                    reader_failed.store(true, Ordering::SeqCst);
+                    break;
+                }
             }
             let tx = &raw_txs[(seq as usize) % raw_txs.len()];
             if tx.send((seq, std::mem::take(&mut buf))).is_err() {
@@ -131,6 +147,7 @@ fn main() {
             }
             seq += 1;
         }
+        let _ = file.seek(SeekFrom::Start(0));
     });
 
     // Workers: each owns one input channel.
@@ -151,7 +168,13 @@ fn main() {
     drop(out_tx);
 
     // Writer: emit in order, stop at max_rows.
-    let mut w = BufWriter::with_capacity(buf_sz, File::create(&out).unwrap_or_else(|e| die(&format!("cannot create {out}: {e}"))));
+    // Output "-" streams TSV rows to stdout (binary-safe pipe target, e.g. a
+    // compressor); progress/done messages go to stderr and stay out of the pipe.
+    let mut w: BufWriter<Box<dyn Write + Send>> = BufWriter::with_capacity(buf_sz, if out == "-" {
+        Box::new(std::io::stdout())
+    } else {
+        Box::new(File::create(&out).unwrap_or_else(|e| die(&format!("cannot create {out}: {e}"))))
+    });
     let mut pending: std::collections::BTreeMap<u64, String> = std::collections::BTreeMap::new();
     let mut next_seq = 0u64;
     let mut wrote = 0u64;
@@ -209,5 +232,22 @@ fn main() {
         let _ = h.join();
     }
     let _ = reader_handle.join();
+    drop(w);
+    if read_failed.load(Ordering::SeqCst) {
+        let fail_pos = read_fail_pos.load(Ordering::SeqCst);
+        let trailing = input_len.saturating_sub(fail_pos);
+        // Trailing junk shorter than one chunk header (or a lone bad header
+        // with nothing after it) sits after the last real chunk: every real
+        // chunk has been queued, drained and written above, so the output
+        // is complete. Anything longer means real data follows a corrupt
+        // chunk boundary and the TSV is truncated - exit 2 so callers keep
+        // the binpack and do not trust this output.
+        if trailing <= 8 {
+            eprintln!("done. wrote {wrote} rows to {out} in {:.1}s ({:.0} rows/s); warning: {trailing} trailing byte(s) after last chunk ignored", t0.elapsed().as_secs_f64(), wrote as f64 / t0.elapsed().as_secs_f64());
+            return;
+        }
+        eprintln!("INCOMPLETE. wrote {wrote} rows to {out} in {:.1}s ({:.0} rows/s); read error at offset {fail_pos}, {trailing} bytes unread", t0.elapsed().as_secs_f64(), wrote as f64 / t0.elapsed().as_secs_f64());
+        std::process::exit(2);
+    }
     eprintln!("done. wrote {wrote} rows to {out} in {:.1}s ({:.0} rows/s)", t0.elapsed().as_secs_f64(), wrote as f64 / t0.elapsed().as_secs_f64());
 }
