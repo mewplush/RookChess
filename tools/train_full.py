@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Launch the full-data training run (all 11 .tsv.zst + champion corpus).
+"""Launch the full-data training run (8 converted .tsv.zst datasets, no row
+cap, + champion corpus). data_pv/dfrc/farseer75 are excluded by user
+decision 2026-12-29: storing all 11 (~733 GB zst est.) exceeds disk
+capacity (~513 GB avail.); the 8 included datasets hold ~27.8B rows.
 
 Recipe (proven champion): warm-start from RKNUE9, SF loss, lambda 0.9,
 lr 1e-4, 2 epochs, seed 7, batch 4096, threads 3. Anchor source first
@@ -12,6 +15,15 @@ Run under the supervisor:
       --stall-seconds 1800 -- python tools/train_full.py
 Dry run (verify sources, print argv, do not train):
   python tools/train_full.py --dry-run
+
+PAUSE/RESUME: pausing = killing the jobrun tree (say "pause"). The trainer
+writes nets/rknue_full.bin.last every ROOK_CKPT_STEPS steps (default 50000,
+~hourly) and nets/rknue_full.bin at each epoch end (--force-save). Resume:
+  set ROOK_TRAIN_INIT=<repo>\\nets\\rknue_full.bin.last  (or the epoch .bin)
+  set ROOK_TRAIN_EPOCHS=1   (remaining epochs; schedule restarts)
+then rerun the jobrun command. Caveat: the scan pass repeats on every
+launch (counts + validation split over all sources, ~hours at full size);
+mid-epoch resume re-reads from the start with the new run's epoch salt.
 """
 import json
 import os
@@ -25,10 +37,7 @@ CORPUS = r"F:\rookchess\corpus"
 
 ZST_ORDER = [
     "full_t60t70.tsv.zst",
-    "full_data_pv.tsv.zst",
-    "full_dfrc.tsv.zst",
     "full_farseer74.tsv.zst",
-    "full_farseer75.tsv.zst",
     "full_farseer76.tsv.zst",
     "full_fishpack32.tsv.zst",
     "full_multinet.tsv.zst",
@@ -77,21 +86,29 @@ def main():
         sources.append(p)
 
     exe = os.path.join(REPO, "target", "train", "rookchess.exe")
-    init = os.path.join(REPO, "engines", "RKNUE9", "nnue.bin")
     out = os.path.join(REPO, "nets", "rknue_full.bin")
+    # Resume support: ROOK_TRAIN_INIT overrides the warm-start net (e.g.
+    # nets/rknue_full.bin.last from a paused run, or the epoch-1 checkpoint
+    # nets/rknue_full.bin), ROOK_TRAIN_EPOCHS overrides the epoch count.
+    init = os.environ.get("ROOK_TRAIN_INIT") or os.path.join(REPO, "engines", "RKNUE9", "nnue.bin")
+    epochs = os.environ.get("ROOK_TRAIN_EPOCHS") or "2"
     for p in (exe, init):
         if not os.path.exists(p):
             raise SystemExit(f"train_full: required file missing: {p}")
 
+    # --force-save: write --out at every epoch end regardless of the gate, so
+    # a paused run always has the last completed epoch on disk (the trainer
+    # also writes <out>.last every ROOK_CKPT_STEPS steps for mid-epoch pause).
     argv = [exe, "train", *sources,
             "--init", init,
             "--loss", "sf",
             "--lambda", "0.9",
             "--lr", "1e-4",
-            "--epochs", "2",
+            "--epochs", epochs,
             "--seed", "7",
             "--threads", "3",
             "--batch", "4096",
+            "--force-save",
             "--out", out]
     print("train_full: sources:")
     for s in sources:

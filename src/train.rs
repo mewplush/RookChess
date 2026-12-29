@@ -1617,6 +1617,7 @@ pub fn train(args: &[String]) {
         eprintln!("baseline selection score {best_good:.4} (a checkpoint must beat this to be written)");
     }
     let mut step = 0u32;
+    let ckpt_steps: u32 = std::env::var("ROOK_CKPT_STEPS").ok().and_then(|v| v.parse().ok()).unwrap_or(50_000);
     let steps_per_epoch = ((train_count + opt.batch - 1) / opt.batch) as u32;
     let total_steps = steps_per_epoch.saturating_mul(opt.epochs as u32);
     for epoch in 1..=opt.epochs {
@@ -1651,6 +1652,16 @@ pub fn train(args: &[String]) {
                         "epoch {epoch}/{}  {done}/{}  loss {:.4}  {:.0} pos/s  lr {lr:.5}",
                         opt.epochs, train_count, loss_sum / loss_n.max(1) as f64, rate
                     );
+                }
+                // Periodic unvalidated checkpoint ("<out>.last") so a long run
+                // can be paused/killed and resumed with --init without losing
+                // a whole epoch. ROOK_CKPT_STEPS=0 disables; default 50000
+                // steps (~200M rows at batch 4096, roughly hourly).
+                if ckpt_steps > 0 && step % ckpt_steps == 0 {
+                    let last_path = format!("{}.last", opt.out);
+                    model.quantize().save(Path::new(&last_path))
+                        .unwrap_or_else(|e| die(&format!("checkpoint save failed: {e}")));
+                    eprintln!("epoch {epoch} step {step} checkpoint {last_path} (resume with --init {last_path})");
                 }
             }
         });
