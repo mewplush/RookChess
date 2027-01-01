@@ -545,21 +545,21 @@ F37. GENSFEN FINE-TUNE (added 2026-12-14 at user suggestion)
     Queued behind the position screen (tools/screen.py).
 
 SCREEN NOTE 2026-12-14: rookchess UCI ignores `go nodes` (parse_go in
-    src/main.rs lacks the token -> unbounded search, ~2.4 s/pos at
-    `go nodes 20000`). Consequences: (a) screen must use depth limits;
-    (b) adding nodes support to the engine is a clean UCI-correctness
-    fix (bench-neutral check required; do AFTER F37 so its SPRT keeps
-    the old exe). The nodes-protocol champion screen row (59.5% @3000)
-    is invalid and discarded.
-    SCREEN RUN 2026-12-14 (depth protocol, 1200 pos, 13 nets incl.
-    negative controls): agreement 53.0-55.9%, champion 55.0%. Control
-    camp_c14_epochs3 (-26.1 Elo) ties champion; camp_c12 (+8.7) ranks
-    11th of 13. F34 MAE outlier (63.0) with neutral Elo. Conclusion:
-    agreement/MAE vs SF does not resolve same-family strength at any
-    tested protocol (cf. H7). Screen kept as diagnostic only; candidate
-    selection falls back to longer SPRTs on SPRT-point-estimate leaders
-    and to structural experiments (arch/data/search) with >20 Elo
-    expected effects.
+src/main.rs lacks the token -> unbounded search, ~2.4 s/pos at
+`go nodes 20000`). Consequences: (a) screen must use depth limits;
+(b) adding nodes support to the engine is a clean UCI-correctness
+fix (bench-neutral check required; do AFTER F37 so its SPRT keeps
+the old exe). The nodes-protocol champion screen row (59.5% @3000)
+is invalid and discarded.
+SCREEN RUN 2026-12-14 (depth protocol, 1200 pos, 13 nets incl.
+negative controls): agreement 53.0-55.9%, champion 55.0%. Control
+camp_c14_epochs3 (-26.1 Elo) ties champion; camp_c12 (+8.7) ranks
+11th of 13. F34 MAE outlier (63.0) with neutral Elo. Conclusion:
+agreement/MAE vs SF does not resolve same-family strength at any
+tested protocol (cf. H7). Screen kept as diagnostic only; candidate
+selection falls back to longer SPRTs on SPRT-point-estimate leaders
+and to structural experiments (arch/data/search) with >20 Elo
+expected effects.
 
 G. RESEARCH: HOW STOCKFISH TRAINS (added 2026-12-13)
 ---------------------------------------------------
@@ -630,7 +630,7 @@ G6. ARCHITECTURE EVOLUTION STUDY (SF net history)
     Output: ranked architecture experiments feasible in our CPU
     trainer (feeds B7-B11 with honest expectations).
 
-G7. REGRESSION-TESTING METHODOLOGY (fishtest / SF CI)
+G7. REGERSSION-TESTING METHODOLOGY (fishtest / SF CI)
     How SF decides a change is real: SPRT bounds, LTC confirmation,
     multi-seed discipline. Deliverable: recalibrate our promotion bar
     (e.g. regression-style bounds for search changes vs elo0=0/elo1=10
@@ -741,7 +741,7 @@ H8. LTC CONFIRMATION PROTOCOL (methodology)
     to separate eval quality from speed tax before judging.
 
 I. RESEARCH-DERIVED EXPERIMENTS II (added 2026-12-13, second sweep)
------------------------------------------------------------------
+------------------------------------------------------------------
 Sources: nnue-pytorch docs/nnue.md (architecture guide), bullet
 docs/1-basics.md, CPW Stockfish NNUE. Why each one, briefly:
 
@@ -839,896 +839,64 @@ Problem: SPRT verdicts arrive as terminal text (Elo, CI, LLR per batch).
 The *trajectory* — is the estimate converging, oscillating, driven by a
 few opening pairs — is invisible until you grep logs.
 
-Idea: tools/sprt_viz.py — read a sprt_*.jsonl (per-batch seed, W-D-L, LLR,
-Elo, timestamp) and emit ONE self-contained HTML (no deps, coach.html
-visual style): Elo estimate vs games with 95% CI band, LLR curve vs the
-±2.94 acceptance bounds, per-batch score bars, cumulative W/D/L.
-Optional later: RookCoach app integration (Games-tab style panel fed by
-the server), per-opening-pair score heatmap if the runner logs openings.
-Non-priority: nice for understanding, zero Elo by itself. Build only
-when the queue is idle or it blocks a judgement call.
+---
 
-K. NEW TESTS (added 2026-12-14, after discoveries.txt review)
------------------------------------------------------------------
-Context: ~20 net recipe variants landed inside noise at H256; only
-structural/engine-side changes remain unexplored. Items below do NOT
-duplicate A-J. Same standard loop applies (one change, SPRT400 screen,
-extend only if > +5, fresh seed for confirmation).
+RKNUE10 Creation
+================
+Date: 2026-12-31
+Branch: RKE6 (from exp/rkeng2-sf-pruning HEAD b98ffea)
+Anchor net: RKNUE9 (engines/RKNUE9/nnue.bin, RKNUE4 format)
+New net format: RKNUE5 (MAGIC2 "RKNUE5\0\0", appends threat_ft[66864x256] + threat_bias[256] after PSQT)
 
-K1. WEIGHT SOUP OF SAME-RECIPE NETS (no training)
-    [✓ DONE 2026-12-14: soup4 (champion+seed42+c15+c19) +9.0 @1000
-    (CI -6.6..+24.7, penta similar), MAE 48.9 = champion — inconclusive-
-    positive; extension to 2000 running stage14.]
-    Why: ~10 nets share arch and (mostly) init lineage with the champion
-    (seed42 rerun, c15, c19, c13, c12, g1a, a4, a3...). Averaging weights
-    of near-equal nets often beats every member by a few Elo (model soup).
-    Distinct from T9a (alpha<->ft_evaldb, a distribution-shifted endpoint).
-    Test: tools/interp_net.py generalised to N nets. (a) uniform soup of
-    champion + seed42 + c15 + c19; (b) greedy soup (add a net only if
-    SPRT200 / held-out val loss does not drop). Quantize AFTER averaging
-    (average the float nets if available, not the QA/QB ints).
-    Check bench loads (NNUE must not silently fall to HCE). SPRT1000.
-    Selection of members by SPRT point estimate is a lottery (cf. I7):
-    confirm the winner on a fresh seed.
+Hypothesis:
+SFNNv10 FullThreats (Reckless port: 66864 dims, pawn 6 targets incl pawn-pawn, king attacker 8 slots, separate FT matrix summed with PST before pair activation, delta-diff incremental with mirror-flip rebuild) + SF19 search deltas (razoring linear 339*d, NMP cutNode gate with priorNMPFailHigh, IIR !allNode d>=6, ProbCut 242-66*imp, Step15 capture futility 234+238*lmrDepth+117*captHist/1024, Singular triple extensions with ttMoveHistory+correction, LMR rescaled/1024, QS futilityBase=316, correction history pervasive) will yield a net that beats RKNUE9 by >+20 Elo at 20ms and clears the LTC gate at 100ms, enabling the 2800+ Elo lichess target.
 
-K2. SPEED-TAX SEPARATION FOR B8 (fixed depth, not fixed time)
-    [✓ DONE 2026-12-14: fixed-depth B8 vs champion +19.1 @depth8
-    (penta CI -2..+41), +10.4 @depth10 (penta CI -11..+32) — both
-    inconclusive-positive vs -41.9@20ms/-24.4@100ms timed. Verdict:
-    timed loss is predominantly SPEED TAX (nodes/sec at movetime caps);
-    H384 eval quality at equal depth is >= champion. Harvest requires
-    E32-class speed or much longer TCs; do not ship timed. Penta
-    calibration: real-run width ratio 0.91-0.93 vs trinomial; E30
-    identical-engine run degenerates correctly (all pairs split).]
-    Why: B8 H384 lost -41.9 @20ms, but a wider net is slower; the loss
-    may be NPS, not eval quality. Engine ignores `go nodes`, so use
-    fixed DEPTH (e.g. depth 8 and depth 10) SPRT400 vs champion with
-    identical net-independent settings. Report nodes/game and NPS.
-    Reading: fixed-depth Elo >= 0 while 20ms Elo << 0 => width is fine,
-    speed is the problem (-> E32 SIMD, B7/B8 only at >=100ms). Fixed-depth
-    Elo also << 0 => H384 warm-expansion fine-tune itself is worse.
-    Cheap: no training, B8 net already exists.
+Key changes:
+- src/features/threat.rs: Reckless LUT port (ThreatLUTs, PiecePair bit-trick, threat_index, compute_threats, attacker_threats, attackers_to)
+- src/nnue.rs: Feat.threat, Acc threat_white/black + tw/tb lists, gather/add_threat_feat+AVX2, threat_diff/rebuild in update_impl, cp_white scalar+AVX pair on pst+threat sums, RKNUE5 save/load, export_floats
+- src/train.rs: Model.threat_ft/bias+m/v, Grad threat_ft sparse (touched/step jobs kind=3), forward/backward incl. splat_threat, warm-start, quantize
+- src/search.rs: SF19 search params + razoring/NMP/IIR/ProbCut/Step15/Singular/LMR/QS deltas, SF19 correction history (Stage B: pawn[8192][2-by-queen]/minor[8192]/nonpawn[2][8192]/cont_corr[ply][piece12][sq], keys pk/npkw/npkb/mk, correction_value weights 14120/9650/12401x2+cont, gravity update limit 1024)
+- src/tb.rs: probe_dtz + TB score re-encode to MATE band (fixes +299.9 display bug)
 
-K3. SEARCH-FEATURE AUDIT + ONE-AT-A-TIME ADDITIONS
-    [✓ DONE 2026-12-15: audit complete (countermove existed; missing were conthist+capture hist, both implemented+tested null: conthist -16.5, caphist -5.2, both default-off).]
-    Why: SPSA tuned constants, but never checked WHICH features exist.
-    Step 1 (30 min, no SPRT): list what search.rs has: singular
-    extensions, countermove / continuation history (1-ply, 2-ply),
-    capture history, history-based LMR adjustment, IIR, improving flag,
-    LMP, SEE pruning in qsearch, TT cutoff at PV nodes, razoring.
-    Step 2: implement each MISSING item behind a Params flag, one per
-    SPRT400 @20ms vs champion, then 100ms confirm (K8-style ladder).
-    Bench signature will change by design; record nodes + NPS (E31).
-    Not D27 (ProbCut / correction history stay there); this is the
-    rest of the CPW-standard list.
-    AUDIT RESULT 2026-12-15 (sleep session): PRESENT in search.rs:
-    razoring, reverse futility (RFP), null-move pruning, IIR, LMP
-    (+improving), futility pruning, SEE pruning (quiet+capture),
-    singular extensions, LMR (history-adjusted + PV/improving/check
-    bonuses), qsearch futility, aspiration windows. MISSING (no code):
-    countermove history, continuation history (1/2-ply), capture
-    history. ProbCut + correction history = D27 separately.
-    Addition candidates in order: countermove history (cheapest),
-    continuation history 1-ply, capture history — each behind Params
-    flag, SPRT400 screen then 100ms confirm. Queued after stage21.
-    K4 RESULT 2026-12-15_st29: clip1000 -3.5@400 (real, null).
-    drop-check and drop-cp2000 are NO-OPS on existing corpora (0 rows
-    in-check or |cp|>2000 in deep_elite/lich2018 samples — labeller
-    already skips both at extraction) => nets bit-identical to E;
-    the dropcp +39.3@400 identical-net anomaly is under replication
-    (stage30: fresh seed + interleaved bench). K4a/K4c dead by data
-    construction; flags remain in trainer (default off) harmless.
-    REPLICATION 2026-12-15_st30/31: seed99 +3.5, seed123 -0.9 (bench
-    A slower 1.7%) — original +39.3 was a fluke sample. K4 closed.
-    DROPCP1000 RESULT 2026-12-15_st35 (valid rerun): -24.4 @400
-    (penta CI excl 0) — dropping |cp|>1000 rows HURTS; extreme-cp
-    rows carry signal. K4 fully closed (clip1000 -3.5 null).
-    CONTHIST RESULT 2026-12-15_st24: w1=w2=1 ordering-only -16.5
-    @400 (CI -41..+8) vs identical-exe control — parked (default off).
-    Countermove history was ALREADY implemented (table+prev+700k
-    bonus); audit grep initially missed it ("counter" not
-    "countermove"). Remaining K3 candidates: capture history.
-    K6 (calibration) interim 2026-12-15: on 35k held-out Feb human
-    positions, engine cp scale = 0.75x lichess SF cp (x75 328 vs 434cp);
-    per-bucket variation tracks human outcome noise (endgame sharp).
-    Actionable fit needs ENGINE self-play results -> stage21 (K6b).
-    K6 RESULT 2026-12-15 (stages21-22): stage21 bug (wrong reference
-    scale, -214 discarded). Stage22 corrected slope-RATIO fit on
-    self-play positions: overall ratio 1.099 (engine cp ~ SF scale,
-    sane); per-bucket ratios noise (degenerate endgame bucket,
-    opening buckets x1.5-1.9 from near-zero slopes) -> rescaled net
-    -52.5 @360 rejected. K6 CLOSED: calibration is fine; per-bucket
-    output rescaling only disrupts tuned margins. Global scale is
-    D24's blind x1.1/x0.9 if ever revisited.
+Training recipe (8 converted .tsv.zst + champion corpus):
+- Sources: t60t70, farseer74, farseer76, fishpack32, multinet (D:), lc0, lc0b, lc0d + positions.tsv, lich2018_eval.tsv, t80_full.tsv, deep_elite_sf.tsv, gensfen_relabel_full.tsv, chessmont_sf.tsv
+- Warm-start: --init engines/RKNUE9/nnue.bin (loads as RKNUE4, zero-pads threat rows)
+- Loss: SF (--loss sf --lambda 0.9)
+- Hyperparams: --lr 1e-4 --epochs 2 --seed 7 --threads 3 --batch 4096 --force-save
+- Checkpoints: ROOK_CKPT_STEPS=50000 (hourly .last), epoch saves via --force-save
+- Resume: ROOK_TRAIN_INIT=.../rknue_full.bin.last ROOK_TRAIN_EPOCHS=1
 
-K4. LABEL HYGIENE AT TRAIN TIME (tests H4 without new data)
-    [✓ DONE 2026-12-15: clip1000 -3.5 null; dropcp1000 -24.4 rejected; drop-check/drop-cp2000 no-ops by data construction (labeller pre-filters). Flags in trainer, default off.]
-    Why: H4 (label artifacts) is untested; sharp/saturated cp may be
-    teaching the net noise. Same stacked sources, champion recipe, ONE
-    change each, SPRT400:
-    (a) drop training rows where side to move is in check or the labelled
-        best move is a capture/promotion (quiet-position filter);
-    (b) clip |cp| target at 1000 (and mate scores to the clip) before the
-        sigmoid transform;
-    (c) drop rows with |cp| > 2000.
-    Needs a small row filter in train.rs / TSV preprocessing flag.
-    Row counts removed must be reported with each result.
+Expected time:
+- Conversion farseer74: ~1.5h (running)
+- Full scan/validation: ~2-3h (first launch)
+- Training 2 epochs: ~4-6h (3 threads, 4096 batch, ~22.6B rows across 8+6 sources)
+- Total wall: ~8-10h for full run
 
-K5. UCI `go nodes` SUPPORT + NODES-LIMITED MATCH MODE (engine fix)
-    [✓ DONE (engine+runner) 2026-12-14: go nodes shipped bench-exact
-    (a2d4c5b, signature 566917/450fd7cbcc28399c unchanged); rookmatch2
-    --depth pre-existed, --nodes + per-game JSONL added; sprt.py
-    --depth/--nodes/--per-game-log passthrough added (stage10 uses).]
-    Why: parse_go lacks the token (SCREEN NOTE), which blocks every
-    fixed-nodes comparison and the screen's nodes protocol. Add the
-    token, node-limit check in the search loop, and a --nodes mode in
-    tools/sprt.py. Acceptance: default `bench` signature unchanged
-    (bit-identical), `go nodes N` stops within one node-check interval.
-    Do AFTER any queued net SPRT that uses the old exe (cf. screen note).
-    Enables K2 at fixed nodes and cleaner net-vs-net comparisons.
+Expected Elo:
+- Threats alone (SFNNv10): SF nets +30-50 Elo at their scale; at H256 our scale ~+15-25 vs RKNUE9
+- SF19 search deltas: +5-15 Elo (razoring/NMP/ProbCut/LMR/corrhist)
+- Combined: +20-35 Elo @20ms target; LTC 100ms gate must be >= 0
+- Target: RKNUE10 > RKNUE9 at both 20ms and 100ms SPRT (pooled-positive gate)
 
-K6. POST-HOC EVAL SCALE / BIAS CALIBRATION FROM GAME RESULTS
-    [✓ DONE 2026-12-15: closed — slope ratio vs SF 1.099 (sane); global/per-bucket rescale rejected (-52.5); D24 scale x1.1/x0.9 also rejected.]
-    Why: D24 tries x1.1 / x0.9 blindly. Fit it: take ~100k game
-    positions with known results (held-out, not in training), compute
-    champion static eval, fit logistic scale k (and a draw-bias term)
-    for P(result) vs eval, compare to the scale implied by current
-    Params margins. If fitted k differs >10% from the engine's implicit
-    scale, apply it in eval.rs finish() (or as a last-layer rescale in
-    the net) and SPRT400. Data-driven version of D24; run both and
-    compare. Also report fitted k per output bucket (material) to see
-    whether any bucket is mis-scaled (feeds I5).
+Risks:
+1. Threat FT dims (66864) vs SFNNv10 (59808) — different king/pawn map; may not transfer cleanly
+2. Incremental threat correctness: delta updates must match refresh over all move types (castling/EP/promotion) — enforced by nnue tests
+3. SF19 search params tuned under Move Overhead=100 (corrupts movetime: @20ms/@100ms both ran ~1ms). Our baked SPSA params (lmr_div 1.528, probcut 240/52, qs_futility 316) are suspect; SF19 constants preferred but untested in our search
+4. Correction history Stage B enables by default — CH1 was OFF after -12 Elo SPRT; new corrhist is different but unproven
+5. Data scope: 8 datasets (no pv/dfrc/f75), ~27.8B rows; pv/dfrc were corrupt binpacks, f75 skipped for capacity
+6. Training resumability: scan repeats each launch (~hours); mid-epoch resume re-reads from start with new epoch salt
+7. Move Overhead bug: SPRT gates must use Move Overhead=0 (default 100 corrupts timing)
 
-K7. PAIRED / PENTANOMIAL SPRT REPORTING (measurement upgrade)
-    [✓ DONE 2026-12-15: per-game logging + tools/penta.py shipped; calibrated (E30 degenerate-zero correct; real-run width ratio 0.90-0.99). SPRT LLR still trinomial.]
-    Why: openings are played in colour-swapped pairs, so pair-level
-    (pentanomial) variance is smaller than per-game trinomial variance:
-    the same games give a tighter CI. Our +-24 CI at 400 games may be
-    ~+-18 with pair-based stats. Test: recompute CI for existing
-    sprt_*.jsonl logs (C22, A4 runs, H4) both ways; if pentanomial CI is
-    materially tighter, switch tools/sprt.py LLR to pentanomial and use
-    SPRT bounds [0,5] / [0,3] for net screens. Zero CPU cost on old
-    logs; validate on a candidate-vs-itself run (E30) for calibration
-    (false-positive rate at the new bounds).
+Gate criteria (BIG_DATA.md):
+1. SPRT @20ms vs RKNUE9: H1 acceptance (elo1=10) OR CI excluding 0
+2. SPRT @100ms vs RKNUE9: non-negative (CI lower bound >= 0)
+3. Both must pass (pooled-positive) for deployment
+4. Move Overhead=0 for all SPRTs
 
-K8. RE-JUDGE NOISE-LEVEL NETS ON A TC LADDER
-    [✓ DONE 2026-12-15: c13 -14.8 / c12 -21.7 / g1a -6.1 @100ms vs RKNUE9 — all negative, recipe-dial line closed.]
-    Why: every inconclusive net (c15 +6.0, c19 +2.0, a6 +3.9..+14.7,
-    g1a +6.9, c13 +8.7, c12 +8.7, a4 +1.0) was judged only at 20ms.
-    Wider-eval-quality gains show up more at longer TC (cf. H8, I10).
-    Test: top-3 by point estimate (c13, c12, g1a) vs champion at 100ms,
-    SPRT1000 each, fresh seed; report 20ms vs 100ms side by side.
-    Also run K1's soup through the same ladder. A net that is +0 @20ms
-    but +10 @100ms is a bot-relevant gain (bot plays blitz clocks).
-    Stop rule: if all three are within +-8 @100ms at 1000 games, close
-    the recipe-dial line for H256 permanently.
-    K8 RESULT 2026-12-15_st38: c13 -14.8 / c12 -21.7 / g1a -6.1 @100ms
-    vs RKNUE9 — all negative. Recipe-dial line CLOSED (near-misses
-    were 20ms noise vs old champ; no TC-transfer gains).
+Deployment:
+- If gates pass: new engines/RKNUE10/ folder, UCI id rename, rebuild, bench-identical check
+- Copy exe+net to RookLichess/lichess-bot/engines/ (backup old)
+- Update root nnue.bin, nets/MANIFEST.md, commit + push
+- Background lichess-bot run targeting 2800+
 
-K9. HALFMOVE-CLOCK / REPETITION AWARENESS CHECK (eval-side, no retrain)
-    Why: net has no rule50 input; I9 covers the taper only. Separate
-    check: log games lost/drawn by the 50-move rule and by threefold
-    repetition from advantageous positions (eval > +150 at some point
-    in the last 30 plies). If > ~3% of games, add a repetition-aware
-    contempt (avoid repeating when eval > +X) behind a Params knob and
-    SPRT400. If < 1%, close the item as not binding.
-
-K10. RETRAIN CONTROL (same recipe, same seed, vs champion)
-    [✓ DONE 2026-12-14: retrain is BIT-IDENTICAL to champion (sha256
-    6D796C16..., all-tensor distance 0) — trainer fully deterministic.
-    Identical-net controls: +1.7 @400 (campaign), -2.3 @1040 fresh
-    seed11. Verdict: recipe converged to a deterministic point; seed
-    variance (C22 -13) is real seed effect, NOT run noise. Plateau is
-    a recipe/basin property, not measurement chaos.]
-    Why: ~20 variants landed within noise of champion and weight-space
-    distances are tiny (tools/net_distance.py, 2026-12-14: champion vs
-    init base256_true FT relL2 = 0.014, cos 0.9999; champion vs seed42
-    rerun 0.004; vs all camp_* variants 0.001-0.008). Is the plateau a
-    converged recipe optimum, or trainer nondeterminism (threaded
-    shuffle/batch accumulation) under every verdict?
-    Test: retrain champion recipe EXACTLY (STACK, init base256_true,
-    lr1e-4 x2ep, seed7, threads3) -> camp_retrain7 (campaign exp RT).
-    Compare: sha256 (identical?), weight distance vs champion, bench
-    signature, SPRT400 (campaign) + fresh-seed SPRT1040 vs champion.
-    Readings: identical hash = deterministic trainer. ~0 Elo + tiny
-    distance = recipe converged (plateau real; variants are nudges).
-    ~0 Elo + large distance = flat basin (soup territory, K1).
-    Elo != 0 beyond CI = run-to-run nondeterminism swamps SPRT400
-    (fix determinism or average seeds before trusting small effects).
-
-(Mark each K item with the usual status line when executed; append
-verdicts to discoveries.txt.)
-
-L. WIDTH EXPLOITATION PROGRAMME (added 2026-12-14 evening, user-directed priority)
------------------------------------------------------------------------------------
-Premise (K2 verdict): H384 warm-expanded eval at FIXED DEPTH is >= champion
-(+19.1 @d8, +10.4 @d10, inconclusive-positive) but loses timed everywhere
-tested (-41.9 @20ms, -24.4 @100ms): the loss is a SPEED TAX, not eval quality.
-Also: new units stayed near-random after 2ep at lr1e-4 (held-out MAE never
-moved: 49.9 vs champion 49.0) — width was never actually trained. So width
-is PROMISING but unharvested: two independent deficits (speed, undertraining)
-on top of a possibly better eval. Attack both. NOTE on TCs: bullet (1+0)
-is the WORST case for width (speed tax grows as TC shrinks); the width
-opportunity is blitz/rapid clocks with ponder (~150-500ms/move effective).
-Find the crossover TC where timed Elo >= 0.
-
-W1. SPEED RECOVERY (profile first, then optimize)
-    Probe: middlegame NPS by H (tools/nps_probe.py: depth10 timing on
-    ruler positions for H256/H384/H512 staged exes). Bench depth8 NPS was
-    ~equal (277k/277k/224k) yet timed SPRTs diverge — find where game-time
-    goes: FT accumulator updates on make/unmake (cost ~H per changed
-    feature), accum_l1 AVX2 path (H/32 chunking), cache pressure (FT 11.5MB
-    H256 vs 17.2MB H384 vs 22.7MB H512; rows 512B/768B/1KB).
-    Optimizations to try one at a time (bench signature must stay same
-    for pure-speed changes): vectorized FT add/sub feature loops, i8 FT
-    weights (I6), dual-net depth switching (I4: H256 shallow/fast +
-    H384 deep — harvest K2's fixed-depth gain without timed loss).
-
-W2. CROSSOVER TC MEASUREMENT (existing B8 net, no training)
-    SPRT400 @250ms vs champion (per-game log). Reading with @20ms -41.9
-    and @100ms -24.4: if @250ms >= ~0, width is shippable for blitz/rapid
-    bot play (ponder doubles effective time) even while failing 20ms
-    screens. If still <<0 at 250ms, width needs W1 speed wins first.
-
-W3. LONG-TRAIN WIDE (the undertraining fix)
-    H384 warm-expanded init, A3 pool, lr1e-4 x6 EPOCHS (cosine over 6ep;
-    B8 was x2). Judge at FIXED DEPTH first (depth8/10 SPRT400 — removes
-    speed confound) + held-out MAE ruler (does MAE finally drop below
-    champion 49.0?) + @100ms timed. If depth-Elo and MAE both improve
-    over B8, width+training is the lever; then W1 speed work harvests it.
-   W3 RESULT 2026-12-15_st13: -15.6 depth8 / -20.0 nodes30k / -41.9
-   100ms vs E; MAE 51.0 vs E 43.4 (wash-out CONFIRMED: generic pool
-   erased deep_elite specialization). Bench exactness E-expanded OK
-   (561113/5d5b17e2 both). W2: B8 vs E @250ms -30.5 (crossover >250ms
-   vs E; B8 lineage is old champ). W3b (stage17): pool WITH deep_elite.
-   W3b RESULT 2026-12-15_st17: depth8 -31.4 / nodes30k -13.0 / 100ms
-   -34.0 vs E; MAE 48.0 vs E 43.1. Even with deep_elite in pool,
-   expansion+finetune damages E more than new units gain (all three
-   warm-expansion recipes now negative vs their H256 bases at fixed
-   depth/nodes, except B8 vs OLD champ +19.1 — baseline-relative).
-   AVX2 add_feat (explicit, nnue.rs) implemented 2026-12-15: bench
-   signature identical (561113/5d5b17e2 with E net); idle NPS A/B +
-   timed retest queued stage19.
-   STAGE18 MATRIX 2026-12-15: B8 vs E depth8 -17.4 (CI -40..+5),
-   nodes30k +3.5 (CI -20..+27). By transitivity through B8 (same
-   seed/openings), E beats old champ by ~+36 at depth8 vs +10.5 timed
-   pooled — E's edge is bigger at equal depth than at equal time.
-   W3C RESULT 2026-12-15_st34: freeze-old-units verified exact (old
-   diff 0.0, new learned) yet depth8 -13.0 / nodes30k -7.8 / 100ms
-   -45.6 vs E; MAE 46.9 vs E 43.1. Damage channel = free shared head
-   drift (l2_bias mean diff 394). W3d pure-freeze (head too, --freeze-head
-   implemented) queued stage36.
-
-W4. WIDTH + PREVIOUSLY-POISONOUS DATA (capacity-absorption hypothesis)
-    Data that H256 could not absorb without damage (evaldb -48 ft,
-    gensfen ft -49, puzzles 0.0) may be absorbable at H384/H512 if the
-    failure was capacity interference (H1/H2). Tests (after W3): H384
-    expanded finetune on evaldb @lr5e-5 x1; H384 stacked + gensfen3m.
-    Judge fixed-depth + MAE ruler (not 20ms). Any of these beating
-    champion at fixed depth reopens the data line at width.
-    UPDATE 2026-12-14 late (user-directed): width programme RE-BASED on
-    new champion candidate E (camp_t9b_endpoint, +23.5 @400, MAE 43.2):
-    W3 expansion init now from E (not RKNUE8), all judging vs E
-    (depth/100ms/MAE/crossover). Stage13 rewired accordingly (bench
-    exactness E vs expanded-from-E checked in-script). If E fails its
-    1040/100ms gate (stage14), baseline reverts to RKNUE8 — all staged
-    folders persist either way.
-
-Decision rule: width ships only if a W-net passes the normal gate
-(H1 or CI excl 0) at >=100ms timed in our engine. Fixed-depth wins
-alone justify speed work (W1/I4), never promotion.
-
-W-RESEARCH NOTES (added 2026-12-15, sleep session):
-Tradeoff model: Elo_timed(H,TC) ~= Elo_fixeddepth(H) - tax(H,TC), tax from
-nodes/sec deficit + iteration abortion at movetime caps.
-Data so far:
-- B8 (from old champ, x2ep): depth8 +19.1, depth10 +10.4, timed -41.9@20ms,
-  -24.4@100ms. W3 (from E, x6ep A3 pool WITHOUT deep_elite): depth8 -15.6,
-  nodes30k -20.0, 100ms interim -34.9@240 — WASH-OUT confound: 6 epochs on
-  generic pool erased E's deep_elite specialization. W3b must include
-  deep_elite in the pool (queued after stage13/16 review).
-- NPS probe v1 (stage13, possibly contaminated): champ H256 622k, E H256
-  354k, B8 H384 412k, B7 H512 447k @depth10 — same-H spread 1.75x is
-  implausible; rerun interleaved (stage16, tools/width_probe.py).
-- Bench depth8 NPS: H256 277k, H384 277k, H512 224k.
-AUDIT (nnue.rs/search.rs, 2026-12-15):
-- update_avx2 is a STUB: calls scalar update_impl under target_feature(AVX2)
-  (auto-vectorization dependent). add_feat = H-length i16 add/sub loop per
-  feature edit (~2-6 edits x2 perspectives per make). accum_l1/cp_white have
-  real AVX2 (madd_epi16). Whether add_feat auto-vectorizes = check disasm.
-- Accumulator stack by ply: update() returns Acc by value (~1.5KB copy/node
-  at H384) + `let cur = acc[ply]` another copy. L1-hot, minor vs FT traffic.
-- FT row traffic: H384 row = 768B, ~4-12 rows/node from a 17.2MB matrix
-  (>> 4MB L3) => RAM latency/bandwidth-bound suspect #1. King-move refresh
-  = full gather (~30 feats x H) spikes.
-Speed-recovery candidates ranked (W1): (1) explicit AVX2 add_feat if
-auto-vec is absent; (2) in-place apply/undo accumulator updates (kill
-per-node Acc copies); (3) i8 FT weights (halve traffic; trainer export
-change + accuracy check); (4) dual-net I4 (H256 shallow/fast + H384 deep).
-Stage16 (queued): interleaved NPS rounds + bench-by-depth + static-eval
-timing (tools/width_probe.py) -> % speed-to-recover per H + cost split.
-PROBE RESULT 2026-12-15 (stage16, interleaved x3 rounds, depth10
-middlegame, medians): per-node cost champ H256 1.46us (686k nps),
-E H256 1.42us (704k), B8 H384 1.70us (587k), W3 H384 1.72us (583k),
-B7 H512 1.92us (522k). Rounds tight (+-2%) — v1 probe was
-contaminated, discard it. SPEED-TO-RECOVER: H384 needs +18-20%
-(nodes/sec parity with H256), H512 +33%. Bench-by-depth agrees
-(depth12: 776k/634k/583k for H256/H384/H512). Static eval
-(refresh+cp_white) ~25us/pos for ALL H (H512 35us) — eval path is
-not the tax; per-node cost grows with H => FT update traffic +
-accumulator work in search is the binding cost. W1 target sized:
-~+20% at H384 is the whole ballgame (timed Elo crossover was
--24@100ms; node parity + fixed-depth quality +19 => collectible).
-AVX2 RESULT 2026-12-15_st19: explicit AVX2 add_feat is bench-exact
-(all widths; H384 528943/8c9129fa both exes @Threads=1) but buys only
-~+2% NPS (707764->724744 @depth10) — LLVM already auto-vectorized the
-scalar loop. Timed B8old vs B8fast @100ms vs E: -42.6@320 vs
--50.0@280 (both H0 early-stop, CIs overlap; +2% is Elo-invisible).
-Conclusion: H384 tax is MEMORY TRAFFIC (FT row bytes), not
-instructions. Remaining speed levers: i8 FT weights (halve traffic),
-apply/undo accumulator in-place updates, dual-net I4. Stage20: E2
-curriculum iteration (E + Feb/Mar, E + deep_elite again).
-W5 VERDICT 2026-12-15_st37: from-scratch H384 (lr7e-4 x8ep, all SF
-game data) depth8 -115 / nodes30k -137 vs E, MAE 54.9 — scratch
-recipe at our compute lands ~halfway (train score 0.046 vs 0.035
-lineage). WIDTH PROGRAMME CLOSED at current scale: expansion all
-forms negative vs E, scratch insufficient, timed tax +18% needs
-i8-class traffic work on a net that must first beat E at fixed
-depth. Revisit only with programme-scale training or i8 inference.
-
-ORDER OF ATTACK (suggested)
----------------------------
-0. G2 + G3 (loss renorm diff, quantization gap) — cheap, may unlock all.
-1. C22 (noise floor) — calibrate every other verdict. 10 min.
-2. A1/A2 puzzles verdict (running) -> C12-C21 cheap dials in a batch.
-3. A3 full test80 -> then B7/B8 with the scaled data if A3 shows headroom.
-4. D24/D26/D28 (bot-TC and book: direct lichess-rating levers).
-5. A4/A5 (the expensive data programmes) only with a free weekend.
-6. F33 gensfen pilot anytime (30 min, just the 2.5 MB release download)
-   — decides whether F34/F35/F36 are worth it.
-7. H4 hybrid eval switch (no retrain, quick SPRT) + H7 SF-agreement
-   diagnostic (cheap, informs the width debate with our own nets).
-8. H1/H2 architecture variants only after A3-scale data exists.
-9. L. WIDTH EXPLOITATION (W1-W4): NPS probe -> long-train H384 (W3) ->
-   crossover TC (W2) -> width+poisonous-data (W4). User priority.
-
-F39. ROOK ELITE (added 2026-12-18 at user suggestion)
-    Replica of the Stockfish-16 NNUE architecture class in RookChess:
-    HalfKAv2_hm king-bucketed input features (tools/stockfish_src/src/
-    nnue/features/half_ka_v2_hm.h), dual 1536-wide feature transformer
-    (both perspectives accumulated), 8 PSQT buckets, 8 LayerStacks
-    sub-networks chosen by material count, head = Affine 1536->16 ->
-    SqrClippedReLU+ClippedReLU concat (32) -> 32 -> 1 (nnue_architecture.h:
-    TransformedFeatureDimensions=1536, PSQTBuckets=8, LayerStacks=8).
-    Inference port into src/nnue.rs (dual accumulators, king-bucket
-    feature indexing, PSQT, stack selection) + matching quantized
-    training in src/train.rs. Reference source: tools/stockfish_src (sf_16).
-    DIFFICULTY TIERS:
-    - Tier A (architecture port, scaled): FT 512-1536 dual + king buckets
-      + PSQT/stacks, trained SUPERVISED on existing corpus (~25M rows:
-      test80 8M + lich2018 3.5M + chessmont_sf 1.2M + deep_elite 1.2M +
-      gensfen_relabel_full 3M SF13). Rust CPU trainer (3 threads) makes
-      this days-per-epoch at 100M+ positions; GPU/PyTorch trainer is the
-      realistic path for Tier B+. Mandatory speed-tax measurement
-      (STAGE16 method): dual FT updates are the known tax (H512 already
-      +33% per-node cost vs H256); acceptance needs SPRT @20ms AND
-      @100ms non-negative (both-TC rule) - width that only wins at
-      fixed depth is a reject (W-series lesson).
-    - Tier B (data flywheel): self-play generation with RookChess
-      (rookmatch2 ~950 rec/s/worker measured F33) -> positions+evals+
-      results, train on results-blended target (SF recipe). 100M
-      positions ~ hours-days of generation; SF16 relabelling at
-      ~93 pos/s = 12 days/100M is the bottleneck - use self labels.
-    - Tier C (SF parity): NOT attempted. SF nets train on billions of
-      self-play positions on GPU clusters over months; on a 4-core
-      Ryzen 3 this is not a matter of weeks. Rook Elite goal = close
-      the architecture gap at our compute scale, measure honestly.
-    Acceptance: bench nodes@depth + speed probe first (kill early if
-    per-node cost >+60% vs RKNUE9 without eval-agreement gain), then
-    SPRT vs RKNUE9 (fresh seed + 100ms) per LINEAGE promotion rule.
-    Expected gain if Tier A lands: +20-60 Elo (SF15->SF16 net jump was
-    ~90 at their scale; our data/compute fraction is far smaller).
-    WTA: a shipped RKE5 net that beats RKNUE9 under the LINEAGE promotion
-    rule (H1 + fresh seed + non-negative @100ms) at <= +60% per-node cost;
-    anything less is a measurement exercise, not a promotion.
-
-================================================================================
-ROOK ELITE - PLAN (new section, 2026-12-19)
-================================================================================
-Goal: a Stockfish-class NNUE (SF19 architecture family) trained and shipped
-in RookChess, closing the eval-quality gap that currently caps our search
-(all pruning calibration problems trace back to eval error >> SF's).
-Non-goals: SF parity (Tier C, compute wall - see F39); changing the search
-(RKENG2 track continues in parallel; Rook Elite must slot into the existing
-search/NNUE interface or a versioned successor).
-Convention (2026-12-19): every Rook Elite lab entry carries a "WTA:" line
-(What To Achieve) - a phase is only done when its WTA numbers exist.
-
-TARGET ARCHITECTURE (from tools/stockfish19_src, SF19 master):
-  Features : ThreatFeatureSet=FullThreats, PairFeatureSet=PP_3Wide,
-             PSQFeatureSet=K32H3 (nnue_architecture.h:40-42)
-  FT       : L1=1024 transformed dims, LayerStacks=192 raw stacks
-  Head     : fc0 1024->32, SqrClippedReLU + ClippedReLU concat (64),
-             fc1 64->32, SqrClippedReLU + ClippedReLU concat (128),
-             fc2 ->1 (skip connection from fc0 outputs in concat buffer)
-  SF16 simpler reference (Tier A starting point, tools/stockfish_src):
-             HalfKAv2_hm, Transformed=1536 (dual), PSQTBuckets=8,
-             LayerStacks=8, fc0 1536->16, concat SCReLU+ClippedReLU (32),
-             fc1 32->32, fc2 32->1.
-  Ours now : RKNUE4 dump (SPRT preflight): inputs=22528 H=256 L2=32
-             buckets=8 QA=255 QB=64 L3=16 - single-accumulator HalfKA.
-PHASE 0 - MEASURE BEFORE BUILDING (kill criteria first):
-  M0a Speed probe: prototype dual-accumulator FT update in a scratch
-      branch; measure per-node cost vs RKNUE9 H256 (STAGE16 method,
-      interleaved depth10). KILL Tier-A width if >= +150% per-node cost
-      at equal eval agreement on the screen set (tools/screen.py).
-  M0b Trainer throughput: time 1M-row epoch of current train.rs on this
-      CPU; extrapolate 25M corpus x2 epochs. If > 1 week, Tier A needs
-      the PyTorch/GPU trainer written first (decision gate, not default).
-  WTA: two numbers in discoveries.txt - (a) dual-FT per-node cost vs
-      RKNUE9 H256 from the scratch probe, kill/continue decided;
-      (b) measured pos/s on 1M rows -> extrapolated days for 25Mx2ep,
-      Rust-vs-GPU trainer decision recorded. Phase 0 is done only when
-      both numbers exist and the kill/continue call is written down.
-PHASE 1 - INFERENCE PORT (src/nnue.rs):
-  - New file format RKE5 (magic bump; RKNUE4 readers must reject cleanly,
-    wrong-format = explicit error, never silent HCE fallback - bench-check
-    after staging per LINEAGE lesson).
-  - HalfKAv2_hm-style king-bucket feature indexing (10 buckets, mirrored),
-    dual accumulators updated incrementally on make/unmake (both colours
-    active; stack array like current acc[ply] but x2).
-  - PSQT buckets (8) added at root eval only (like SF), LayerStacks
-    selection by non-pawn material popcount, SCReLU head (int32
-    accumulator math mirroring trainer quantization QA/QB).
-  - Gate: screen agreement vs RKNUE9 on 3000-pos set + bench nodes;
-    random-init net must still produce sane evals (no NaN/blowups).
-  WTA: RKE5 inference runs in-engine (bench + go depth) with evals
-      correlating >0.9 vs RKNUE9 on the screen set at random init is
-      NOT required - instead: zero crashes across bench+perft, evals
-      finite/sane on 3000 positions, nodes/sec within 2x of the M0a
-      dual-FT estimate. Done when the port passes perft + bench.
-PHASE 2 - TRAINER PORT (src/train.rs or PyTorch):
-  - Quantized training matching inference exactly (same QA/QB scales,
-    same FT update rules); determinism check: retrain seed7 recipe
-    bit-identical (LINEAGE trainer rule).
-  - Recipe defaults from LINEAGE lessons: --batch 4096 --loss sf
-    --lambda 0.9 --lr 1e-4 --epochs 2 --seed 7 (lr is the sensitive knob;
-    1e-3 catastrophic, 5e-5 worse). Loss target: SF eval + game result
-    blend exactly as current trainer.
-  - Data v1 (existing corpus ONLY): test80 8M + lich2018 3.5M +
-    chessmont_sf 1.2M + deep_elite_sf 1.2M + gensfen_relabel_full 3M
-    (SF13 labels) + oldposv8. Dedupe by FEN hash; clip |cp|<=1000
-    (label-hygiene lesson: clip1000 was null, drop-|cp|>1000 hurt - keep
-    clipping only, no dropping).
-  WTA: trainer reproduces a known net bit-identically on retrain
-      (seed7 determinism check, LINEAGE rule) AND cross-checks vs
-      engine eval on 1000 positions (max abs diff within quantization
-      tolerance) before any full-corpus run starts.
-PHASE 3 - FIRST NET + GATES:
-  - Train Tier A scaled-down (FT 1024 dual, stacks 8, PSQT 8 - SF16-class
-    head, NOT full SF19 threats/pairs yet).
-  - Gates in order: (a) screen.py agreement/MAE vs SF16 on held-out set
-    (diagnostic only), (b) bench nodes + per-node cost (kill if >+60%
-    vs RKNUE9 at equal agreement), (c) SPRT vs RKNUE9 @20ms fresh seed,
-    (d) @100ms non-negative (both-TC rule). Promotion per LINEAGE only.
-  WTA: a promoted RKE5 net (H1 + fresh-seed confirm + @100ms >= 0) OR a
-      written rejection with the failing gate named. "Trained a net"
-      alone is not completion - the gate verdict is the deliverable.
-PHASE 4 - DATA FLYWHEEL (Tier B, only if Tier A promotes):
-  - Self-play generation with the Tier-A engine (rookmatch2-style,
-    varied openings from openings.epd, fixed nodes/move), records =
-    FEN + eval + result. Target 20-50M positions first batch.
-  - Fine-tune from Tier A net (gentle lr 5e-5 x1 is the proven shape;
-    E-recipe one-shot lesson: second elite round was -0.0 - measure).
-  - SF19 features (FullThreats, PP_3Wide pairs, K32H3 PSQT) as Tier A.5
-    ONLY after Tier A promotes; threats features are the expensive part
-    (attack updates on every move) - separate speed probe first.
-  WTA: >=20M new self-play positions generated+deduped with measured
-      throughput (pos/s recorded), and a fine-tuned net whose SPRT vs
-      the Tier-A net is completed (promote or reject, either verdict
-      counts - undated/unmeasured data does not).
-PHASE 5 - SCALE DECISION:
-  - If Tier A+B gains >= +30 pooled: evaluate GPU trainer (PyTorch,
-    export to RKE5) vs bigger Rust training; SF19-full architecture
-    (192 stacks, threats+pairs) only with GPU.
-  WTA: a written decision with numbers - pooled Elo from Tier A+B,
-      measured GPU-trainer throughput estimate (pos/s on one epoch
-      shard) vs Rust, and an explicit go/no-go on SF19-full features.
-      No decision recorded = phase not done.
-RISKS / LESSONS CARRIED OVER:
-  - Speed tax kills width (W-series: H384/H512 lost at fixed depth in
-    every form despite quality) -> M0 gate before any training spend.
-  - Data distribution poisons (lichess eval DB finetune -48.6) -> keep
-    the proven corpus mix ratios from RKNUE7/8/9 recipes.
-  - Seed variance: fresh-seed confirmation mandatory (G1b seed7 +13 ->
-    fresh -12). Eval-DB-style agreement does NOT resolve strength.
-  - Quantization gap (ORDER OF ATTACK item 0: G2/G3) should land first -
-    it directly improves any net we ship, Elite included.
-TIMELINE (honest ranges, this hardware):
-  M0 probes: days. Phase 1 inference: 2-4 weeks focused. Phase 2 trainer:
-  2-6 weeks (Rust) - GPU trainer similar wall-clock to write, 10-50x
-  faster to run. Phase 3 first train+SPRTs: 1-3 weeks compute-bound.
-  Phase 4 flywheel: months of background generation. Tier C: never on
-  this hardware - explicitly out of scope.
-FIRST ACTIONS (next when scheduled):
-  1. M0a dual-FT speed probe (scratch branch, bench only).
-  2. M0b trainer throughput timing on 1M rows.
-  3. G2/G3 quantization gap (already ORDER OF ATTACK 0).
-TRAINING SYSTEM NOTES (added 2026-12-19, from nnue-pytorch repo/docs;
-DeepWiki page itself blocked the fetcher, upstream repo used instead):
-  - Official trainer is PyTorch (official-stockfish/nnue-pytorch):
-    Docker CUDA/ROCm containers, DDP multi-GPU launcher, sparse
-    binpack data loader (Sopel). GPU minimum 16GB RAM + 8GB VRAM
-    (8GB tight). The FULL threats-recipe dataset is 800+ GB; a single
-    small binpack trains much weaker nets - that is our realistic tier.
-  - Data generation (run_games.py): self-play games with the CURRENT
-    SF binary at fixed nodes/move, recorded as binpack (position +
-    search eval + game result). Loss = winrate regression: sigmoid(eval)
-    blended with result (lambda-style, same family as our --loss sf).
-  - Export: serialize.py writes quantized .nnue (int16/int32 scales);
-    cross_check_eval.py verifies PyTorch forward == engine eval
-    (REQUIRED gate for RKE5 port: same cross-check before any SPRT).
-  - Workflow orchestration: vondele/nettest YAML recipes (stages,
-    restarts, dataset selection) - mirror this structure for our runs
-    instead of ad-hoc scripts; also gives Fishtest-style SPRT gating.
-  - Chess.com blog (rythannguyen) is tournament history (Wikipedia-
-    derived): AlphaZero Dec 2017 catalyst, NNUE era - no training
-    detail. dev.to survey (djinn) is a useful orientation but several
-    numbers are loose (arch shorthand, 60M evals/s, SF18 Elo) - always
-    verify against source (we did: SF19 L1=1024, 192 stacks).
-  REVISED TIER A trainer decision: PyTorch nnue-pytorch-style trainer
-  (adapted to RKE5 arch) is the realistic path IF a GPU >=8GB VRAM is
-  available; on CPU-only this machine the Rust trainer at 25M corpus
-  is the ceiling and SF19-scale training is out of reach (see F39).
-PHASE 1 STATUS 2026-12-19 (fixed + gated):
-  - rke5.rs rewritten correctly: H=512, L1=16 (neuron-major), L2=32 via
-    SCReLU+ClippedReLU concat, OB=8. Real incremental update (king move
-    rebuilds that perspective). Bugs found+fixed in the first draft: L2
-    clipped weight index (base+1 -> base+L3), L2 bias added before shift
-    (127x too small), FT bias now seeded in refresh, cp_white negates STM.
-  - Net enum integrated into search (RKNUE4/RKE5 dispatch by file magic).
-  - Gates: 10/10 unit tests (incl. randomized quantize==float, tol 25cp);
-    Rust<->Python features identical; int-vs-float cross-check on random
-    net max 2.6cp/1000 pos; perft4 197281, perft5 kiwipete 193690690;
-    bench d10 searches fine (random net 351k nps vs RKNUE9 386k).
-  - WTA: PASSED (quantize round-trip + feature cross-check + perft/bench).
-PHASE 2 STATUS 2026-12-19 (Rust trainer, src/train_rke5.rs):
-  - CPU trainer `rookchess trainrke5`: sparse-FT Adam (per-row steps),
-    SF loss via train::sf_loss_grad, cosine LR + 200-step warmup,
-    seed-deterministic, exports via rke5::quantize. ~35k pos/s.
-  - Scales: FT init 0.05, L1 0.20, L2 0.30, out 0.30 (pairwise inputs are
-    small/positive; dense-layer inits starve the head).
-  - v1 run: oldposv8 8.17M + lichess/lichess2 (~0.27M), 2 epochs,
-    batch 4096, lr 1e-3, lambda 0.9, seed 7 -> nets/rke5_v1.bin.
-    Val (80k held-out): loss 0.00886, MAE 183.7cp, sign 0.7887.
-  - Quantization gap on trained net: max 23.9cp, mean 5.5cp /1000 pos.
-  - Bench d10 trained: 292k nps vs RKNUE9 412k (~29% slower/node; lab
-    kill line is +60% at equal agreement - see screen gate).
-  - WTA: trainer runs + exports load in-engine. Determinism re-check
-    (seed7 retrain bit-identical) + screen/SPRT gates in Phase 3 below.
-PHASE 3 STATUS 2026-12-20 (first nets + gates; REJECTED at SPRT gate):
-  - v1 oldpos-only 2ep: screen 42.5%/MAE93, SPRT@20ms -609 (H0, 120g).
-    Cause: bucket0 = 0.7% of rows (endgames untrained, KQvK ~0cp).
-  - v2 positions-only 32M: COLLAPSED to PSQT-only (dead head, corr 0.17).
-    positions.tsv cp labels far noisier (cp~material corr 0.41 vs 0.74).
-  - v3 oldpos+positions interleaved 24M: screen 41.0%/MAE99.8,
-    SPRT@20ms -759 (H0). Material scale compressed ~5x (Q~146cp).
-  - v4 CHAMPION RECIPE (mix: oldposv8 + t80@8M + lich2018_eval +
-    chessmont_sf; category sampling mat12%/draw35%; factorized shared
-    FT + material-initialized shared PSQT; 2ep lr5e-4): val80k MAE119.3
-    sign15 .8152; quant gap max21.3cp; screen 42.8%/MAE63.3 (champ
-    59.0%/51.2); bench d10 339k nps vs RKNUE9 ~412k.
-    SPRT@20ms -527 (H0, 120g); fixed-depth8 -366 (H0). Middlegame
-    material deltas still compressed (Q~708 R~322 B~190 N~170 P~45cp
-    vs champion probe Q955 R549); sparse endgames worse (KRvK 177).
-  - VERDICT: kill criterion met (<-300 Elo). Data recipe transfer alone
-    does not close the gap at this architecture/trainer: static MAE is
-    close (63 vs 51) but best-move agreement (42.8 vs 59.0) and val
-    sign15 (.815 mixed vs RKNUE9 .902 on oldpos) show the eval is
-    tactically much weaker; ~160 Elo of the movetime gap is speed/
-    pruning interaction, the rest is eval quality. @100ms gate not run
-    (both-TC promotion already excluded at @20ms).
-  - WTA: written rejection with failing gates named (SPRT@20ms +
-    depth8) - Phase 3 deliverable met as a measurement, Tier A NOT
-    promoted. Options before any v5: (a) per-bucket head capacity
-    (RKNUE9-style L2 per bucket on pairwise FT), (b) 4-6 epochs +
-    val-sign15>=.90-on-oldpos gate before SPRT, (c) shelve RKE5 and
-    port sampling/factorization lessons into the RKNUE9 track.
-================================================================================
-ROOK ELITE UPGRADE EXPERIMENTS (added 2026-12-20, after Phase 3 rejection)
-================================================================================
-Goal frame: 2800+ lichess is only reachable by BEATING RKNUE9 (current
-bot: rapid 2655 / blitz 2595, 2026-12-19 snapshot) - every experiment
-below is judged vs RKNUE9 by SPRT (fresh seed), never by val/screen
-alone. One change at a time vs the v4 baseline (champion mix, sampling
-mat12/draw35, factorized FT, shared-PSQT material init, 2ep lr5e-4,
-val MAE119.3 sign15 .8152, screen 42.8%/63.3, SPRT@20ms -527).
-Rule: magnification of effort goes to experiments whose failure mode
-is named in advance. All runs under tools/watchdog.py.
-
-RE1. PER-BUCKET L2 HEAD (start here). RKNUE9's one structural advantage
-  we did not copy: its L2 (32x16) is replicated per output bucket;
-  RKE5's L2 (32x32 after concat) is shared, only the output row and
-  PSQT are per-bucket. Change: l2 weights [OB][16][2][32] + l2_bias
-  [OB][32], select by piece-count bucket at inference (zero extra
-  per-node cost beyond a pointer offset). Magic bump RKE5v2.
-  WTA: screen MAE < 60 AND sign15 > .84, then SPRT@20ms; promote-shape
-  if > -300 Elo, reject if <= v4 (-527) - capacity hypothesis dead.
-RE2. LAYER-STACKS-LITE. 4 FT tables chosen by piece-count band
-  (2-7, 8-14, 15-21, 22-32 pieces), SF16-style stacks at 1/2 scale.
-  Inference cost unchanged (one table active); update cost unchanged.
-  WTA: screen agreement gain >= +3pts at equal MAE, bench nps within
-  5% of v4; format bump + cross-checks as RE1.
-RE3. EPOCHS 4-6 + VAL GATE. v4 saw 2 epochs; RKNUE9 champion stack saw
-  effectively more via stacked curricula. Train 4 epochs champion mix,
-  checkpoint each epoch, evaluate val sign15 on oldposv8 specifically.
-  WTA: a checkpoint with sign15 >= .88 (RKNUE9: .902) exists; SPRT only
-  that checkpoint. Kill: sign15 plateaus <.85 by epoch 4 = capacity/
-  optimization ceiling, not epochs.
-RE4. LR SWEEP (the LINEAGE knob). 2M-row slices at lr 1e-4 / 3e-4 /
-  1e-3 / 2e-3, judge by val sign15 + material deltas (Q>=700cp,
-  R>=450cp in bps startpos probes). Pick winner for full runs.
-  WTA: one lr dominates on both metrics; if 1e-4 (champion value)
-  wins, v4's 5e-4 was part of the problem - retrain full at winner.
-RE5. L1 WIDTH 16 -> 32. Pairwise512 x32 (i8): doubles L1 dot cost
-  (~512*32 MACs/eval - measure nps). More FT mixing capacity.
-  WTA: bench nps >= 250k at d10 AND screen MAE < 58; kill if nps <200k
-  (speed tax eats eval gain at 20ms, both-TC rule).
-RE6. PAIRWISE WIDTH H=768 (384+384). M0a rejected dual-1024 (8.3x) and
-  priced dual-512 at 4.1x FT cost; 768 is the untested middle.
-  WTA: speed probe first (bench nps vs v4); only train if >= 220k nps.
-RE7. COMPLETE THE PHASE-2 DATA LIST. v4 mix omitted deep_elite_sf
-  (1.2M) and gensfen_relabel_full (3M SF13) from the lab's Data v1.
-  Add both at dose 1.0, everything else identical to v4.
-  WTA: val sign15 +>= .01 vs v4 at equal steps; SPRT only if screen
-  MAE < 60.
-RE8. TEST80 DOSE 16M (from 8M). K-series at H256 said 8M is the dose
-  (24M was -19); RKE5 capacity may absorb more. Single-change dose test.
-  WTA: val loss on t80-heldout improves vs 8M dose at equal epochs;
-  kill on regression (dose doctrine transfers).
-RE9. QUANTIZATION-AWARE FINE-TUNE. v4 quant gap max21cp/mean4.2 is
-  small but non-zero; fine-tune ONLY head params (l1/l2/out/psq) from
-  the dequantized v4 export at lr 2e-5 x1ep on champion mix, FT frozen.
-  WTA: quant gap max < 10cp and screen MAE not worse; SPRT if both.
-RE10. POST-HOC TEMPERATURE CALIBRATION. Fit scalar a,b on 80k val
-  (label ~ a*pred + b; v1 measured a=2.01): fold a into out_w/out_bias/
-  psq scales at export (free, no retrain). Test on v4 export directly.
-  WTA: depth8 SPRT vs uncalibrated v4 (self-play A/B) > -100 Elo
-  required to adopt; calibration that only helps val is rejected.
-RE11. MODEL SOUP. Retrain v4 recipe seed 42, average weights with v4
-  (float-space soup, then quantize). Lab precedent: camp_soup4 in the
-  RKNUE9 track. WTA: soup screen MAE < min(parents) - 3cp, else rejected
-  (soup of unlike minima usually fails; cheap to test).
-RE12. CURRICULUM CLEAN -> MIX. Pretrain 1ep oldposv8-only (clean SF
-  labels, best sign15 in v1 config) then fine-tune champion mix lr1e-4
-  x1ep (G1a shape but mixed second stage, NOT pure). WTA: sign15 on
-  oldpos >= .85 after stage 2 (no catastrophic forgetting), SPRT after.
-RE13. BATCH 8192 + LR COMPENSATION. Larger batch, lr x1.4, same epochs:
-  smoother sparse-FT updates, half the Adam steps. WTA: val loss at
-  equal rows-seen beats v4 by >= .0003, else keep 4096.
-RE14. SEARCH RECALIBRATION FOR RKE5 SCALE. RKE5 cp scale is compressed
-  vs RKNUE9 (futility/LMR/delta margins in search.rs assume champion
-  scale). Single-knob sweep: eval-scale multiplier in search only
-  (not net), values {1.0, 1.25, 1.5} x depth8 SPRT vs RKNUE9 fixed-net.
-  WTA: a multiplier gaining >= +80 Elo at depth8 (isolates the ~160
-  Elo movetime gap seen in v4) - if none, scale is not the issue.
-RE15. THREATS-LITE FEATURES. Pawn+knight attack features only (subset
-  of SF FullThreats): attacked-by-own-pawn/knight per square appended
-  to HalfKA (new PS types). Speed probe first (update cost), then
-  train. WTA: bench nps >= 200k and screen agreement +>=4pts vs v4;
-  full FullThreats only if lite proves the direction.
-Order of attack: RE1, RE4 (cheap, informs all), RE10 (free), RE3,
-RE7, RE12, RE11, RE9, RE14, RE2, RE5, RE13, RE8, RE6, RE15.
-================================================================================
-SHAKEYENGINE - ALPHAZERO-STYLE SELF-PLAY NN (LAST PRIORITY, added 2026-12-19)
-================================================================================
-Status: LAST priority in this lab. Nothing here starts until every item
-above it is done AND the entry gate below is met. This is the moonshot
-folder, not a plan commitment.
-
-ENTRY GATE (all required before S0):
-  - RookChessBot >= 2800 on lichess in BOTH blitz and rapid, RD < 50 in
-    both (not provisional, not a peak snapshot).
-  - RKE5 Tier A promoted under the both-TC SPRT rule (Phase 3 WTA).
-  - A GPU trainer path exists (Phase 5 decision made; CPU-only Rust
-    trainer cannot carry the iteration count this needs).
-Snapshot at entry-writing time (2026-12-19, lichess API): rapid 2655
-(121g RD48), bullet 2625 (63g RD56), blitz 2595 (300g RD46). So ~150-200
-Elo of conventional NNUE/search work stands between here and S0.
-
-CONCEPT: AlphaZero-style, NOT NNUE-style. A policy+value network trained
-purely by self-play reinforcement learning (game outcomes only, no SF
-labels, no human games), used inside MCTS. This is a different species
-from everything above: RookChess-the-bot is an alpha-beta NNUE engine;
-ShakeyEngine would be a from-scratch RL experiment that shares only the
-move generator and the lessons. Existing engine code is NOT reused as
-the player (at most as a sparring/labeling opponent for gates).
-
-Why this is last: AZ needed ~5,000 TPU-equivalents for generation.
-Lc0 showed volunteers + GPUs can approximate it over months. On one
-Ryzen box it is a multi-month background project at best, and the
-fine-tune analog already failed here (F37: gensfen stage-2 fine-tune
--49 Elo; the NNUE flywheel in Phase 4 is the affordable version).
-ShakeyEngine is justified only as a research toy AFTER the conventional
-engine stops being the bottleneck - if 2800 is reached, steal the
-compute for it; if not, it stays a lab entry.
-
-S0 - MCTS + POLICY/VALUE SKELETON (no learning yet):
-  - PUCT MCTS in Rust over chess crate move gen, batchedNN inference
-    interface (policy logits per legal move + value in [-1,1]).
-  - Random-init net as a sanity oracle: MCTS must be legal, complete
-    games, and not crash at 10k sims/move.
-  WTA: MCTS plays 100 full games vs itself at fixed sims with zero
-  illegal-move/crash events; sims/sec measured and recorded.
-
-S1 - FIRST SELF-PLAY LOOP (Lc0-style, small):
-  - Self-play generation with temperature/root noise, records =
-    (position, MCTS visit distribution, game result), dedup by hash.
-  - Train policy+value on outcomes ONLY (value MSE + policy cross-entropy
-    to visit counts), starting from random init.
-  - Iterate: generation with the newest net, periodic SPRT between
-    successive checkpoints (the net must beat its parent to advance).
-  WTA: >= 1M self-play positions generated+deduped at measured pos/s,
-  AND a checkpoint-vs-parent SPRT verdict (promote or reject counts).
-
-S2 - SCALE OR STOP:
-  - Assess honestly: if S1 Elo/hour-of-compute cannot plausibly reach
-    conventional-engine strength within a stated budget (e.g. 30 days
-    wall-clock on available hardware), STOP and write the rejection
-    with numbers. Continuing because it is fun is allowed only with
-    eyes open and recorded as such.
-  WTA: a written go/no-go with measured Elo-vs-compute slope from S1.
-
-S3 - ONLY IF S2 SAYS GO: distributed generation (volunteer machines /
-botnet of the user's own PCs), GPU training loop, long run measured in
-months. Target: first SPRT vs RookChessBot-class alpha-beta NNUE.
-  WTA: SPRT verdict vs the conventional engine at matched time/move,
-promote or reject - same honesty rule as every other lab entry.
-
-Name origin: "Shakey" - the bot that starts from zero shaking, no SF
-labels, no human games, learns chess by playing itself. If it ever
-beats its parent engine, the name will have been earned.
-================================================================================
-
-
-Dev Notes:
-Hey! ShakeyEngine is being built in another repo, it won't be good, of course, since I can't run a NN 
-in this shitty old pc lol.
-But! I have some news. SPSA was uptaded, now it actually works I think, lmr is being updated. We need to train
-the SPSA with like, +2000 games, or more... thing to do in a night, huh? 
-Correction history must be added, we need everything to make this engine wayy better...
-"exp/d25a-sudden-death" is a bug i saw, and it needs to be solved.
-Anyway, we need ways to make sprt better, maybe use fastchess or cutechess (because their sprt will probably be better then ours)
-And! A question, is it better to train a SPSA with movetime we actually play, or nah? 
-H384, H512 and RKE5 are not promising, so for now, lets step back.
-There must be a way, a single way, to make this engine that nevers goes upwards gain some strength, even if we have to spend tons of days at it.
-
-Keep reading here, because i'll probably update dev notes once in a while.
-
---- reply 2026-12-20 (night session, AI) ---
-- SPSA movetime Q: tune at 20ms (STC), verify at 100ms. Reason: params
-  (LMR/pruning margins) are mildly TC/depth-dependent, but 20ms buys
-  ~5-10x more games/hour = far less noisy gradient; SF practice is
-  STC-tune -> LTC-verify. Adopted params must pass SPRT@100ms vs the
-  previous set before shipping to the bot. If LTC verification fails,
-  retune at 50-100ms with fewer games/iters.
-- SPSA night1 LAUNCHED (watchdog, logs/spsa_night1.json): curated 14
-  knobs, 40 iters x 200 games = 8000 games @20ms, RKNUE9 net (bot's),
-  central exe. Defaults in spsa.py fixed (old mix_t80 exe was deleted).
-  Your lmr_table() rebuild per search is committed - SPSA's lmr knobs
-  now actually take effect per iteration without engine restart.
-- exp/d25a-sudden-death: SOLVED by cherry-pick onto current branch
-  (864606c). It was your fix sitting unmerged on a main-based branch;
-  current branch still had divisor 30 (600+0 games drained by ~move
-  190). Bench-neutral (TM only). Bot should pick it up next deploy.
-- RKE5/RE1: RE1 (per-bucket L2) implemented + smoke-passed, full run
-  PARKED per your note. Tree compiles, tests pass - resume any time.
-- fastchess/cutechess: NOT installed on this box (checked PATH/tools).
-  Our sprt.py is the same Wald LLR; fastchess would mainly buy
-  pentanomial statistics + opening-suite handling + speed. Optional
-  download later; not blocking.
-- Rule going forward: no builds/heavy runs while SPSA/SPRT is live
-  (movetime distortion), everything long under watchdog.
-
-CH1. CORRECTION HISTORY (eval correction tables, SF-style).
-  Hypothesis: static eval has systematic pawn-structure/material
-  biases search can learn online - corrhist is cheap Elo (SF gained
-  visibly at introduction; our search lacks it entirely).
-  Design v1 (pawn + non-pawn only):
-  - pawnCorr[2][16384]: key = pawn-structure zobrist (pawns +/- kings),
-    updated from search results at main-search nodes.
-  - nonPawnCorr[2][16384]: key = minor/major material zobrist.
-  - Apply at static eval: eval += (pawnCorr[c] + nonPawnCorr[c]) >> 10
-    (side-to-move indexed), clamped.
-  - Update (SF-like): on nodes where eval was used, err = best - eval;
-    corr += clamp(err * (1<<14) / (256 + |err|), ...) with per-table
-    decay via the standard (corr * (256-1) + delta*weight) >> 8 form;
-    fail-high nodes weighted higher. Exact constants at implementation
-    time, copied from SF behaviour notes, not invented.
-  - Keys: reuse zobrists already computed in search (verify during
-    implementation; Pos carries Board only today).
-  - Implementation scouting (2026-12-20): static eval funnel is
-    Searcher::eval (search.rs:823) -> core() (:840) with a 1M-entry
-    ecache keyed by full board hash. No pawn/non-pawn keys exist yet;
-    Pos{b,hm} will need pawnKey/nonPawnKey fields maintained in the
-    do-move paths (note_move at :854 is the NNUE-acc hook - same place
-    to update keys incrementally). Correction applies OUTSIDE core()'s
-    ecache (eval = cached_raw + corr) and updates after the node's
-    search completes, SF-style. Helper threads need their own tables
-    or a shared atomic-free per-thread copy (follow conthist pattern
-    at :809-811, cleared in clear()).
-  - SPSA night1 (2026-12-21, curated 14, 40x200 @20ms): avg params
-    verified @100ms SPRT: -9.6 Elo CI[-32,+13] NO DECISION (400g) ->
-    NOT adopted; defaults kept. CH1 proceeds on defaults.
-  - CH1 IMPLEMENTED 2026-12-22 (search.rs): zobrist pawn/nonpawn keys
-    in Pos (incremental in child(), incl. en-passant/promotion/king),
-    tables pawn_corr/nonpawn_corr [2][16384] scale 1024 applied in
-    eval() OUTSIDE the raw ecache, SF-style updates in node() after
-    search completes (bound-softened best, fail-high weight 2x),
-    toggle via Params corrhist_on (default 1). A/B = corrhist_on
-    1 vs 0. Pending: build+tests, bench signature (expected change),
-    SPRT@20ms gate.
-
-PT1. PYTORCH NNUE TRAINER (nettest-style, added 2026-12-22).
-  All big engines (SF/Lc0-derived pipelines) train in PyTorch now;
-  nettest (vondele/nettest) is the reference workflow: YAML recipes
-  (threats.yaml/testing.yaml), containerized local/CI/remote executors,
-  HF-hosted binpack data, nnue-pytorch trainer, fastchess testing,
-  12h-capped training steps with repetitions, built-in caching.
-  STORAGE REALITY (checked 2026-12-22): nettest big-net needs ~700GB
-  data+scratch; this box has C: 14.5GB free / D: 32.3GB free TOTAL.
-  Even a scaled-down binpack subset (10-20GB) does not fit alongside
-  the current corpus (D:\nnue-data already ~25GB). PTR requirements:
-  (a) free >= 60GB or external drive >= 100GB, (b) GPU >= 8GB VRAM
-  (README: >8GB needed; CPU fallback exists but ~10-50x slower),
-  (c) Docker with GPU passthrough.
-  Plan if gates met: clone nettest, write testing.yaml-shaped recipe
-  for RKE5 (Tier A arch/shrunk data), export via serialize ->
-  cross_check_eval gate (already have tools/cross_check_rke5.py),
-  SPRT vs RKNUE9. Until (a)+(b): PT1 stays PAPER ONLY - the Rust
-  trainer at 25M corpus is the ceiling (lab F39 decision stands).
-  WTA: decision record with measured free-space + GPU model; if go,
-  first checkpoint exports and passes cross_check within 60cp.
-  UPDATE 2026-12-25: ~500GB storage incoming (user). Unblocks PT1
-  PROVIDED a GPU >=8GB VRAM also exists (storage alone does not train;
-  CPU PyTorch at our scale is 10-50x slower than the Rust trainer per
-  epoch - nettest value is then data scale + GPU-step quality, not
-  speed). Layout plan for the new drive (call it E: until mounted):
-    E:\data\        binpack corpora (HF downloads, cached once)
-    E:\scratch\     checkpoints, logs, exports (nettest convention)
-    E:\corpus\      migrated TSVs (see migration list below)
-  Migration candidates (from D:\nnue-data, current ~10.3GB total):
-    MOVE: t80_full.tsv (2.35G), positions.tsv (3.77G, noisy - archive),
-          lich2018_eval*.tsv (6 files ~1.3G), evaldb.tsv (0.19G),
-          gensfen3m + gensfen_relabel_full (0.36G), deep_elite*.tsv,
-          chessmont_sf.tsv, puzzles_sf.tsv.
-    KEEP on D: screen_ref caches, logs.
-  PT1 scaled plan (fits 500GB with headroom, NOT the 700GB threats
-  recipe): one HF binpack dataset ~80-150GB (SF16-class data) ->
-  nnue-pytorch train RKE5 arch (tools/train_rke5.py already mirrors
-  rke5.rs; needs l2-per-bucket RE1 update - DONE in tools/train_rke5.py
-  2026-12-22) -> serialize export -> cross_check gate (60cp) ->
-  SPRT vs RKNUE9. GPU check + drive mount are the two unknowns;
-  everything else (export path, gates) already exists.
-  WTA (PT1-unlocked): drive mounted at E:, corpus migrated, GPU
-  model/VRAM recorded; first PyTorch checkpoint cross-checks.
-  WTA: bench signature changes (expected - search path changes) with
-  zero crashes/perft intact; SPRT@20ms vs no-corrhist > 0 Elo to adopt,
-  then SPSA re-tune AFTER (corrhist shifts optimal pruning margins).
-  Order: SPSA night1 lands first (clean baseline), CH1 second.
-
-FULL-DATA FINAL TRAIN (added 2026-12-27, user directive).
-  After the path tests settle (RKNUE9-track vs RKE5, stacked vs
-  fine-tune), train the final net on ALL data converted to TSV:
-  every master binpack in F:\\rookchess\\data fully converted with
-  binpack2tsv (no keep cap, quiet filter only), plus the champion
-  corpus (oldposv8, lich2018, chessmont, test80, deep_elite,
-  gensfen relabel) - one mixed run, champion sampling, 2 epochs.
-  This is the "best engine" candidate by construction: most data,
-  proven recipe. RKE5 variant only if its gate ever passes at
-  slice scale; otherwise RKNUE9 arch.
-  Storage layout (2026-12-27): everything under F:\\rookchess\\
-  (data\\, corpus\\, scratch\\) - migrated from F:\\data etc.
-  WTA: full TSV set on disk (row counts recorded), one training run,
-  SPRT vs RKNUE9 @20ms + @100ms; promote only on pooled-positive.
+RESULT: [PENDING — training not yet launched; awaiting conversion completion + user go-command]

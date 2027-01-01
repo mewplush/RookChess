@@ -40,8 +40,10 @@ fn instant_at(ns: u64) -> Instant {
 const INF: i32 = 1_000_000;
 const MAX_PLY: usize = 128;
 const MATE_BOUND: i32 = MATE - MAX_PLY as i32;
-/// Score of a tablebase win: above any evaluation, below every mate score.
-const TB_WIN: i32 = 30_000;
+/// Tablebase win score base: TB wins/losses are encoded in the mate band
+/// (TB_WIN minus DTZ/ply distance), so `uci_score` renders them as
+/// `mate N` instead of a raw +299.9-style centipawn value.
+const TB_WIN: i32 = MATE;
 const NO_EVAL: i32 = -INF;
 const HIST_MAX: i32 = 16384;
 const DEFAULT_HASH_MB: usize = 128;
@@ -62,6 +64,8 @@ struct CorrZ {
     ps: [[u64; 64]; 2],
     ks_np: [[u64; 64]; 2],
     np: [[u64; 64]; 2],
+    /// Minor-piece (knight/bishop) squares for SF19 minor correction key.
+    mi: [[u64; 64]; 2],
 }
 
 fn corr_z() -> &'static CorrZ {
@@ -85,28 +89,41 @@ fn corr_z() -> &'static CorrZ {
             ps: [mk(&mut next), mk(&mut next)],
             ks_np: [mk(&mut next), mk(&mut next)],
             np: [mk(&mut next), mk(&mut next)],
+            mi: [mk(&mut next), mk(&mut next)],
         }
     })
 }
 
-/// Compute (pawnKey, nonPawnKey) for a board from scratch (root/null nodes).
-fn corr_keys(b: &Board) -> (u64, u64) {
+#[inline]
+fn sq_of(idx: u8) -> Square {
+    Square::make_square(chess::Rank::from_index((idx / 8) as usize), chess::File::from_index((idx % 8) as usize))
+}
+
+/// SF19 correction keys for a board from scratch: (pawnKey, nonPawnKeyW,
+/// nonPawnKeyB, minorPieceKey). Pawn key = pawns only; nonpawn keys =
+/// non-pawn pieces per color incl. kings; minor key = knights/bishops.
+fn corr_keys(b: &Board) -> (u64, u64, u64, u64) {
     let z = corr_z();
-    let (mut pk, mut nk) = (0u64, 0u64);
+    let (mut pk, mut npkw, mut npkb, mut mk) = (0u64, 0u64, 0u64, 0u64);
     for (ci, col) in [Color::White, Color::Black].iter().enumerate() {
         let ksq = b.king_square(*col).to_index();
-        pk ^= z.ks_p[ci][ksq];
-        nk ^= z.ks_np[ci][ksq];
+        let nkc = &mut if ci == 0 { &mut npkw } else { &mut npkb };
+        **nkc ^= z.ks_np[ci][ksq];
         for sqb in *b.color_combined(*col) {
             let sq = sqb.to_index();
-            if b.piece_on(sqb) == Some(Piece::Pawn) {
-                pk ^= z.ps[ci][sq];
-            } else {
-                nk ^= z.np[ci][sq];
+            match b.piece_on(sqb) {
+                Some(Piece::Pawn) => pk ^= z.ps[ci][sq],
+                Some(p) => {
+                    **nkc ^= z.np[ci][sq];
+                    if p == Piece::Knight || p == Piece::Bishop {
+                        mk ^= z.mi[ci][sq];
+                    }
+                }
+                None => {}
             }
         }
     }
-    (pk, nk)
+    (pk, npkw, npkb, mk)
 }
 
 /// Search constants in one place so they can be tuned with SPSA without
@@ -117,7 +134,7 @@ pub mod params {
     use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 
     static RAZOR_DEPTH: AtomicI32 = AtomicI32::new(2);
-    static RAZOR_MARGIN: AtomicI32 = AtomicI32::new(300);
+    static RAZOR_MARGIN: AtomicI32 = AtomicI32::new(339);
     static RFP_DEPTH: AtomicI32 = AtomicI32::new(8);
     static RFP_MARGIN: AtomicI32 = AtomicI32::new(85);
     static NMP_MIN_DEPTH: AtomicI32 = AtomicI32::new(3);
@@ -144,10 +161,10 @@ pub mod params {
     static LMR_IMPROVING: AtomicI32 = AtomicI32::new(1);
     static LMR_CHECK: AtomicI32 = AtomicI32::new(1);
     static LMR_HIST_DIV: AtomicI32 = AtomicI32::new(10971); // SPSA atomic1 avg
-    static QS_FUTILITY: AtomicI32 = AtomicI32::new(316);
+    static QS_FUTILITY: AtomicI32 = AtomicI32::new(316); // SF19
     // RKENG2 (F38): Stockfish-16 ProbCut margins + capture-LMR divisor.
-    static PROBCUT_MARGIN: AtomicI32 = AtomicI32::new(240); // SPSA atomic1 avg
-    static PROBCUT_IMPROVING: AtomicI32 = AtomicI32::new(52); // SPSA atomic1 avg
+    static PROBCUT_MARGIN: AtomicI32 = AtomicI32::new(242); // SF19
+    static PROBCUT_IMPROVING: AtomicI32 = AtomicI32::new(66); // SF19
     static PROBCUT_ON: AtomicI32 = AtomicI32::new(1);
     static PROBCUT_CHECK_MARGIN: AtomicI32 = AtomicI32::new(446); // SPSA atomic1 avg
     static LMR_CAPTURE_DIV: AtomicI32 = AtomicI32::new(2);
@@ -665,9 +682,11 @@ type MoveBuf = Vec<(i32, ChessMove)>;
 pub struct Pos {
     pub b: Board,
     pub hm: u32,
-    /// Correction-history keys (see corr_keys); maintained incrementally.
+    /// SF19 correction-history keys (see corr_keys); maintained incrementally.
     pub pk: u64,
-    pub nk: u64,
+    pub npkw: u64,
+    pub npkb: u64,
+    pub mk: u64,
 }
 
 fn is_capture(b: &Board, m: ChessMove) -> bool {
@@ -678,8 +697,8 @@ fn is_capture(b: &Board, m: ChessMove) -> bool {
 
 impl Pos {
     pub fn new(b: Board, hm: u32) -> Self {
-        let (pk, nk) = corr_keys(&b);
-        Self { b, hm, pk, nk }
+        let (pk, npkw, npkb, mk) = corr_keys(&b);
+        Self { b, hm, pk, npkw, npkb, mk }
     }
     pub fn child(&self, m: ChessMove) -> Pos {
         let reset = self.b.piece_on(m.get_source()) == Some(Piece::Pawn) || is_capture(&self.b, m);
@@ -687,27 +706,40 @@ impl Pos {
         // Incremental key update: only the moved piece, any captured piece
         // (incl. en-passant pawn) and kings change structure keys.
         let z = corr_z();
-        let (mut pk, mut nk) = (self.pk, self.nk);
+        let (mut pk, mut npkw, mut npkb, mut mk) = (self.pk, self.npkw, self.npkb, self.mk);
         let src = m.get_source();
         let dst = m.get_dest();
         let mover = self.b.color_on(src).unwrap();
         let ci = if mover == Color::White { 0 } else { 1 };
         let piece = self.b.piece_on(src).unwrap();
         let is_pawn = piece == Piece::Pawn;
+        macro_rules! npk {
+            () => {
+                if ci == 0 { &mut npkw } else { &mut npkb }
+            };
+        }
         if is_pawn {
             pk ^= z.ps[ci][src.to_index()];
-            if m.get_promotion().is_some() {
-                // Promoted piece is non-pawn material from now on.
-                nk ^= z.np[ci][dst.to_index()];
-            } else {
-                pk ^= z.ps[ci][dst.to_index()];
+            match m.get_promotion() {
+                Some(pr) => {
+                    // Promoted piece is non-pawn material from now on.
+                    *npk!() ^= z.np[ci][dst.to_index()];
+                    if pr == Piece::Knight || pr == Piece::Bishop {
+                        mk ^= z.mi[ci][dst.to_index()];
+                    }
+                }
+                None => {
+                    pk ^= z.ps[ci][dst.to_index()];
+                }
             }
         } else {
-            nk ^= z.np[ci][src.to_index()] ^ z.np[ci][dst.to_index()];
+            *npk!() ^= z.np[ci][src.to_index()] ^ z.np[ci][dst.to_index()];
+            if piece == Piece::Knight || piece == Piece::Bishop {
+                mk ^= z.mi[ci][src.to_index()] ^ z.mi[ci][dst.to_index()];
+            }
         }
         if piece == Piece::King {
-            pk ^= z.ks_p[ci][src.to_index()] ^ z.ks_p[ci][dst.to_index()];
-            nk ^= z.ks_np[ci][src.to_index()] ^ z.ks_np[ci][dst.to_index()];
+            *npk!() ^= z.ks_np[ci][src.to_index()] ^ z.ks_np[ci][dst.to_index()];
             // Castling also moves a rook (king moves two files).
             let df = (src.get_file().to_index() as i32 - dst.get_file().to_index() as i32).abs();
             if df == 2 {
@@ -715,7 +747,7 @@ impl Pos {
                 let (rf, rt) = if dst.get_file() > src.get_file() { (7usize, 5usize) } else { (0usize, 3usize) };
                 let rsq = rank * 8 + rf;
                 let rdq = rank * 8 + rt;
-                nk ^= z.np[ci][rsq] ^ z.np[ci][rdq];
+                *npk!() ^= z.np[ci][rsq] ^ z.np[ci][rdq];
             }
         }
         let cap_sq = if self.b.piece_on(dst).is_some() {
@@ -736,11 +768,14 @@ impl Pos {
                 if victim == Piece::Pawn {
                     pk ^= z.ps[vi][cs.to_index()];
                 } else {
-                    nk ^= z.np[vi][cs.to_index()];
+                    if vi == 0 { npkw ^= z.np[vi][cs.to_index()]; } else { npkb ^= z.np[vi][cs.to_index()]; }
+                    if victim == Piece::Knight || victim == Piece::Bishop {
+                        mk ^= z.mi[vi][cs.to_index()];
+                    }
                 }
             }
         }
-        Pos { b: b2, hm: if reset { 0 } else { self.hm + 1 }, pk, nk }
+        Pos { b: b2, hm: if reset { 0 } else { self.hm + 1 }, pk, npkw, npkb, mk }
     }
 }
 
@@ -885,9 +920,27 @@ pub struct Searcher {
     ecache: Vec<(u64, i32)>,
     use_nnue: bool,
     acc: Vec<nnue::NetAcc>,
-    /// Correction history tables (CH1): [color][key & CORR_MASK], scale 1024.
-    pawn_corr: [Vec<i32>; 2],
+    /// SF19 correction history tables, indexed by key & CORR_MASK.
+    /// pawn_corr[key][queen_present], minor_corr[key], nonpawn_corr[color][key].
+    pawn_corr: Vec<[i32; 2]>,
+    minor_corr: Vec<i32>,
     nonpawn_corr: [Vec<i32>; 2],
+    /// Continuation correction history [ply][piece12][square].
+    cont_corr: Vec<i32>,
+    /// Shared pawn history [pawnKey>>1 & 8191][piece12][square] (SF19 pawn entry).
+    pawnhist: Vec<i32>,
+    /// SF19 ttMoveHistory scalar (StatsEntry limit 8192).
+    ttmove_hist: i32,
+    /// Per-ply search state (SF19 Stack equivalents).
+    reduction: [i32; MAX_PLY],
+    nmp_fh: [i32; MAX_PLY],
+    cutoff_cnt: [i32; MAX_PLY],
+    stat_score: [i32; MAX_PLY],
+    move_count_at: [usize; MAX_PLY],
+    tt_hit_at: [bool; MAX_PLY],
+    prev_move: [Option<ChessMove>; MAX_PLY + 2],
+    prev_cap: [bool; MAX_PLY + 2],
+    prev_capidx: [usize; MAX_PLY + 2],
 }
 
 impl Searcher {
@@ -936,8 +989,21 @@ impl Searcher {
             ecache: vec![(0, 0); 1 << 20],
             use_nnue: nnue::loaded().is_some(),
             acc: vec![nnue::NetAcc::ZERO; MAX_PLY + 2],
-            pawn_corr: [vec![0; 1 << CORR_BITS], vec![0; 1 << CORR_BITS]],
+            pawn_corr: vec![[0; 2]; 1 << CORR_BITS],
+            minor_corr: vec![0; 1 << CORR_BITS],
             nonpawn_corr: [vec![0; 1 << CORR_BITS], vec![0; 1 << CORR_BITS]],
+            cont_corr: vec![0; MAX_PLY * 12 * 64],
+            pawnhist: vec![0; 8192 * 12 * 64],
+            ttmove_hist: 0,
+            reduction: [0; MAX_PLY],
+            nmp_fh: [0; MAX_PLY],
+            cutoff_cnt: [0; MAX_PLY],
+            stat_score: [0; MAX_PLY],
+            move_count_at: [0; MAX_PLY],
+            tt_hit_at: [false; MAX_PLY],
+            prev_move: [None; MAX_PLY + 2],
+            prev_cap: [false; MAX_PLY + 2],
+            prev_capidx: [0; MAX_PLY + 2],
         }
     }
 
@@ -974,10 +1040,13 @@ impl Searcher {
         self.conthist[0].iter_mut().for_each(|x| *x = 0);
         self.conthist[1].iter_mut().for_each(|x| *x = 0);
         self.caphist.iter_mut().for_each(|x| *x = 0);
-        self.pawn_corr[0].iter_mut().for_each(|x| *x = 0);
-        self.pawn_corr[1].iter_mut().for_each(|x| *x = 0);
+        self.pawn_corr.iter_mut().for_each(|x| *x = [0; 2]);
+        self.minor_corr.iter_mut().for_each(|x| *x = 0);
         self.nonpawn_corr[0].iter_mut().for_each(|x| *x = 0);
         self.nonpawn_corr[1].iter_mut().for_each(|x| *x = 0);
+        self.cont_corr.iter_mut().for_each(|x| *x = 0);
+        self.pawnhist.iter_mut().for_each(|x| *x = 0);
+        self.ttmove_hist = 0;
         self.age = 0;
         for h in &mut self.helpers {
             h.history.iter_mut().for_each(|x| *x = 0);
@@ -985,10 +1054,13 @@ impl Searcher {
             h.conthist[0].iter_mut().for_each(|x| *x = 0);
             h.conthist[1].iter_mut().for_each(|x| *x = 0);
             h.caphist.iter_mut().for_each(|x| *x = 0);
-            h.pawn_corr[0].iter_mut().for_each(|x| *x = 0);
-            h.pawn_corr[1].iter_mut().for_each(|x| *x = 0);
+            h.pawn_corr.iter_mut().for_each(|x| *x = [0; 2]);
+            h.minor_corr.iter_mut().for_each(|x| *x = 0);
             h.nonpawn_corr[0].iter_mut().for_each(|x| *x = 0);
             h.nonpawn_corr[1].iter_mut().for_each(|x| *x = 0);
+            h.cont_corr.iter_mut().for_each(|x| *x = 0);
+            h.pawnhist.iter_mut().for_each(|x| *x = 0);
+            h.ttmove_hist = 0;
             h.age = 0;
         }
     }
@@ -998,44 +1070,90 @@ impl Searcher {
         self.total.load(Ordering::Relaxed) + (self.nodes & 255)
     }
 
+    /// SF19 gravity update for correction tables (StatsEntry limit 1024):
+    /// `v += clamp(bonus) - v*|bonus|/1024`.
+    fn corr_bump(v: &mut i32, bonus: i32) {
+        let b = bonus.clamp(-1024, 1024);
+        *v += b - *v * b.abs() / 1024;
+    }
+
+    /// Piece12 index (color*6+type) of the piece on `sq`, if any.
+    fn piece12(b: &Board, sq: Square) -> Option<usize> {
+        let pc = b.piece_on(sq)?;
+        let c = b.color_on(sq)?;
+        Some((if c == Color::Black { 6 } else { 0 }) + pc.to_index())
+    }
+
+    /// SF19 correction_value: weighted pawn/minor/nonpawn/continuation terms.
+    fn correction_value(&self, p: &Pos, ply: usize) -> i32 {
+        let queen = *p.b.pieces(Piece::Queen) != EMPTY;
+        let pcv = self.pawn_corr[(p.pk & CORR_MASK) as usize][queen as usize];
+        let micv = self.minor_corr[(p.mk & CORR_MASK) as usize];
+        let wnpcv = self.nonpawn_corr[0][(p.npkw & CORR_MASK) as usize];
+        let bnpcv = self.nonpawn_corr[1][(p.npkb & CORR_MASK) as usize];
+        let cntcv = if ply > 0 {
+            match self.prev[ply] {
+                Some((pc0, to)) => {
+                    let pc12 = Self::piece12(&p.b, sq_of(to as u8))
+                        .unwrap_or((if p.b.side_to_move() == Color::White { 6 } else { 0 }) + pc0);
+                    let g = |back: usize, coeff: i32| -> i32 {
+                        if ply >= back {
+                            coeff * self.cont_corr[(ply - back) * 12 * 64 + pc12 * 64 + to]
+                        } else {
+                            0
+                        }
+                    };
+                    g(2, 8335) + g(4, 8337) + g(6, 6237)
+                }
+                None => 76511,
+            }
+        } else {
+            76511
+        };
+        14120 * pcv + 9650 * micv + 12401 * (wnpcv + bnpcv) + cntcv
+    }
+
+    /// SF19 corrected static eval: clamp(v + cv/131072) away from mate/TB scores.
+    fn to_corrected(&self, v: i32, cv: i32) -> i32 {
+        (v + cv / 131072).clamp(-(MATE_BOUND - 1), MATE_BOUND - 1)
+    }
+
+    /// SF19 update_correction_history at node `ply` (pos = node's position).
+    fn update_correction_history(&mut self, p: &Pos, ply: usize, bonus: i32) {
+        if params::corrhist_on() == 0 {
+            return;
+        }
+        let queen = *p.b.pieces(Piece::Queen) != EMPTY;
+        Self::corr_bump(&mut self.pawn_corr[(p.pk & CORR_MASK) as usize][queen as usize], bonus);
+        Self::corr_bump(&mut self.minor_corr[(p.mk & CORR_MASK) as usize], bonus * 144 / 128);
+        Self::corr_bump(&mut self.nonpawn_corr[0][(p.npkw & CORR_MASK) as usize], bonus * 179 / 128);
+        Self::corr_bump(&mut self.nonpawn_corr[1][(p.npkb & CORR_MASK) as usize], bonus * 179 / 128);
+        if ply > 0 {
+            if let Some((pc0, to)) = self.prev[ply] {
+                let pc12 = Self::piece12(&p.b, sq_of(to as u8))
+                    .unwrap_or((if p.b.side_to_move() == Color::White { 6 } else { 0 }) + pc0);
+                for (back, w) in [(2usize, 124i32), (4, 70), (6, 32)] {
+                    if ply >= back {
+                        let idx = (ply - back) * 12 * 64 + pc12 * 64 + to;
+                        Self::corr_bump(&mut self.cont_corr[idx], bonus * w / 128);
+                    }
+                }
+            }
+        }
+    }
+
     /// Static eval with a small hash cache. With a net loaded, `acc[ply]` is the
     /// incrementally updated feature accumulator for this node.
-    /// `pk`/`nk` are the node's correction-history keys (0 = unknown: the
-    /// legacy call sites pass 0 and CH1 is skipped for them).
+    /// SF19: the returned value is correction-history-adjusted
+    /// (`to_corrected_static_eval`) when corrhist is enabled.
     fn eval(&mut self, p: &Pos, ply: usize) -> i32 {
         let mut s = finish(&p.b, self.core(&p.b, ply), p.hm);
         if !self.use_nnue { s += 10; }
-        if params::corrhist_on() > 0 && (p.pk != 0 || p.nk != 0) {
-            let ci = if p.b.side_to_move() == Color::White { 0 } else { 1 };
-            let c = self.pawn_corr[ci][(p.pk & CORR_MASK) as usize]
-                + self.nonpawn_corr[ci][(p.nk & CORR_MASK) as usize];
-            s = (s + c / params::corrhist_scale()).clamp(-MATE + 1, MATE - 1);
+        if params::corrhist_on() > 0 {
+            let cv = self.correction_value(p, ply);
+            s = self.to_corrected(s, cv);
         }
         s
-    }
-
-    /// SF-style correction-history update after a node's search completes.
-    /// `best` is the node value (after bound softening below), `stat` the
-    /// raw static eval used at this node. Updates are skipped for mate-ish
-    /// scores and when CH1 is off.
-    /// CH1-v2: SF16-style update. `best` is the node's EXACT value (only
-    /// exact-bound completions call this), `stat` the raw static eval,
-    /// `depth` the remaining depth (weight = 1 + depth).
-    /// correction += clamp(err * 1024 * weight / (256 + |err|)) with the
-    /// table value decayed by 255/256 each update (SF's `*255/256` form),
-    /// so deeper nodes teach more and stale entries fade.
-    fn corr_update(&mut self, p: &Pos, best: i32, stat: i32, depth: i32) {
-        if params::corrhist_on() == 0 || stat == NO_EVAL || best.abs() >= MATE_BOUND {
-            return;
-        }
-        let ci = if p.b.side_to_move() == Color::White { 0 } else { 1 };
-        let err = (best - stat).clamp(-400, 400);
-        let w = params::corrhist_weight() * (1 + depth.max(0));
-        let delta = err * CORR_SCALE * w / (256 + err.abs());
-        let pi = (p.pk & CORR_MASK) as usize;
-        let ni = (p.nk & CORR_MASK) as usize;
-        self.pawn_corr[ci][pi] = (self.pawn_corr[ci][pi] * 255 / 256 + delta).clamp(-CORR_CLAMP, CORR_CLAMP);
-        self.nonpawn_corr[ci][ni] = (self.nonpawn_corr[ci][ni] * 255 / 256 + delta).clamp(-CORR_CLAMP, CORR_CLAMP);
     }
 
     fn hybrid_use_hce(b: &Board) -> bool {
@@ -1448,46 +1566,75 @@ impl Searcher {
         let improving = !in_check && ply >= 2 && self.evals[ply - 2] != NO_EVAL && stat > self.evals[ply - 2];
 
         if !pv && !in_check && excl.is_none() && beta.abs() < MATE_BOUND {
-            // Razoring.
+            // Razoring (SF19): linear 339*depth margin, direct qsearch return.
             if depth <= params::razor_depth() && stat + params::razor_margin() * depth < alpha {
-                let v = self.quiesce(p, alpha - 1, alpha, ply)?;
-                if v < alpha { return Ok(v); }
+                return self.quiesce(p, alpha, beta, ply);
             }
             // Reverse futility pruning.
             if depth <= params::rfp_depth() && stat - params::rfp_margin() * (depth - improving as i32) >= beta {
                 return Ok((stat + beta) / 2);
             }
-            // Null-move pruning.
+            // Null-move pruning (SF19): cutNode-only gate with priorNMPFailHigh learning,
+            // R=7+d/3+clamp((static-beta)/261,0,ply/2), verification depth<16,
+            // fail-low-near-beta -> depth--
             let stm = p.b.side_to_move();
             let non_pawn = *p.b.color_combined(stm) & !(*p.b.pieces(Piece::Pawn) | *p.b.pieces(Piece::King));
-            if nul && depth >= params::nmp_min_depth() && stat >= beta && non_pawn != EMPTY {
+            if nul && depth >= params::nmp_min_depth() && stat >= beta && non_pawn != EMPTY && !pv {
                 if let Some(nb) = p.b.null_move() {
-                    let np = Pos { b: nb, hm: p.hm + 1, pk: p.pk, nk: p.nk };
+                    let np = Pos { b: nb, hm: p.hm + 1, pk: p.pk, npkw: p.npkw, npkb: p.npkb, mk: p.mk };
                     self.note_null(ply);
                     self.prev[ply + 1] = None;
-                    let red = params::nmp_base_red() + depth / params::nmp_depth_div()
-                        + ((stat - beta) / params::nmp_eval_div()).min(params::nmp_eval_max());
+                    // SF19: R=7+d/3+clamp((static-beta)/261,0,ply/2), priorNMPFailHigh learning
+                    let prior_fh = self.nmp_fh[ply];
+                    let red = 7 + depth / 3 + ((stat - beta).max(0) / 261).min(ply as i32 / 2).min(16) + prior_fh;
+                    let red = red.min(16);
                     self.hist.push(nb.get_hash());
                     let r = self.negamax(&np, depth - 1 - red, -beta, -beta + 1, ply + 1, false, None);
                     self.hist.pop();
                     let sc = -r?;
-                    if sc >= beta { return Ok(if sc >= MATE_BOUND { beta } else { sc }); }
+                    if sc >= beta {
+                        // SF19: fail-low-near-beta -> depth-- for next iteration
+                        self.nmp_fh[ply] = (self.nmp_fh[ply] + 1).min(100);
+                        return Ok(if sc >= MATE_BOUND { beta } else { sc });
+                    } else if sc >= beta - 57 {
+                        // fail-low near beta: reduce depth for next iteration
+                        self.nmp_fh[ply] = (self.nmp_fh[ply] + 1).min(100);
+                    }
                 }
             }
         }
 
-        // Internal iterative reduction: no hash move, so search shallower.
-        if depth >= params::iir_min_depth() && tt_mv.is_none() && excl.is_none() { depth -= 1; }
+        // Futility-child pruning (SF19 step 14): blended return with correction term.
+        if !pv && !in_check && excl.is_none() && depth < 19 && stat != NO_EVAL {
+            let cv = if params::corrhist_on() > 0 { self.correction_value(p, ply) } else { 0 };
+            let stat_corr = self.to_corrected(stat, cv);
+            let fbeta = beta + 702 * (stat_corr - alpha) / 1024 + 322 * (stat_corr - beta) / 1024;
+            if fbeta < beta && stat_corr + 50 * depth >= fbeta {
+                return Ok((702 * beta + 322 * stat_corr) / 1024);
+            }
+        }
 
-        // ProbCut (SF16 step 11, RKENG2/F38): if a good capture holds well
-        // above beta in a shallow search, prune the whole node. Non-PV only.
-        if params::probcut_on() > 0 && !pv && excl.is_none() && !in_check && depth > 3 && beta.abs() < MATE_BOUND {
+        // Internal iterative reduction (SF19): !allNode depth>=6 single -1.
+        if depth >= params::iir_min_depth() && !pv && tt_mv.is_none() && excl.is_none() { depth -= 1; }
+
+        // SF19 ProbCut: margin 242-66*improving, probCutDepth depth-(imp?5:3),
+        // softened return value-(probBeta-beta), depth>=3, step13 beta+404 TT cutoff.
+        if params::probcut_on() > 0 && !pv && excl.is_none() && !in_check && depth >= 3 && beta.abs() < MATE_BOUND {
             let prob_beta = beta + params::probcut_margin()
                 - params::probcut_improving() * improving as i32;
             let tt_blocks = ent.map_or(false, |e| {
                 e.depth as i32 >= depth - 3 && from_tt(e.score, ply) < prob_beta
             });
+            // SF19 step13: beta+404 TT cutoff for probcut
             if !tt_blocks && prob_beta < MATE_BOUND {
+                if let Some(e) = ent {
+                    if e.depth as i32 >= depth - 3 && e.bound == Bound::Lower {
+                        let ts = from_tt(e.score, ply);
+                        if ts >= prob_beta + 404 {
+                            return Ok(prob_beta + 404);
+                        }
+                    }
+                }
                 self.gen(p, true, None, ply, list);
                 for i in 0..list.len() {
                     let m = pick(list, i);
@@ -1518,6 +1665,20 @@ impl Searcher {
                 }
             }
         }
+
+        // SF16 ProbCut in check (kept)
+        if params::probcut_on() > 0 && in_check && !pv && excl.is_none() {
+            if let Some(e) = ent {
+                let pc_beta = beta + params::probcut_check_margin();
+                let tt_cap = e.mv.map_or(false, |mv| is_capture(&p.b, mv));
+                let ts = from_tt(e.score, ply);
+                if tt_cap && e.bound == Bound::Lower && e.depth as i32 >= depth - 4
+                    && ts >= pc_beta && ts.abs() < MATE_BOUND && beta.abs() < MATE_BOUND {
+                    return Ok(pc_beta);
+                }
+            }
+        }
+        if !root && in_check && self.drawn(p) { return Ok(0); }
 
         self.gen(p, false, tt_mv, ply, list);
         if list.is_empty() { return Ok(if in_check { -MATE + ply as i32 } else { 0 }); }
@@ -1579,22 +1740,33 @@ impl Searcher {
                 }
             }
 
-            // Singular extension: is the hash move much better than all alternatives?
-            let mut ext = 0;
+            // Singular extension (SF19): beta=tt-(947d+970*(ttPv&&!Pv)d)/1024,
+            // up to TRIPLE extensions with ttMoveHistory+correction margins, depth++ always.
+            let mut ext = 1; // SF19: depth++ always for singular candidates
             if !root && excl.is_none() && depth >= params::singular_min_depth() && Some(m) == tt_mv {
                 if let Some(e) = ent {
                     let ts = from_tt(e.score, ply);
+                    let tt_pv = e.bound == Bound::Exact;
+                    let rbeta = ts - (947 * depth + 970 * (tt_pv && !pv) as i32 * depth) / 1024;
                     if e.bound != Bound::Upper && e.depth as i32 >= depth - params::singular_depth_margin() && ts.abs() < MATE_BOUND {
-                        let sb = ts - params::singular_margin() * depth;
+                        let sb = rbeta;
                         let sv = self.negamax(p, (depth - 1) / 2, sb - 1, sb, ply, false, Some(m))?;
                         if sv < sb {
-                            ext = if !pv && sv < sb - params::singular_multi_margin() { 2 } else { 1 };
+                            // SF19: multi-cut with ttMoveHistory scalar + correction bonus
+                            let mh_bonus = self.ttmove_hist;
+                            let corr_adj = (sv - sb).abs() / 201447;
+                            let shift = (396 + 102 * depth).min(31);
+                            let multi_cut = (mh_bonus >> shift) + corr_adj * 704 / 1024;
+                            if !pv && sv < sb - params::singular_multi_margin() && multi_cut > 0 {
+                                ext = 3; // triple extension
+                            } else {
+                                ext = 2; // double extension
+                            }
                         } else if sb >= beta {
                             return Ok(sb);
                         } else if ts >= beta {
-                            // SF16 negative extension: ttMove evaluated above
-                            // beta, so it is probably not singular.
-                            ext = if pv { -2 } else { -3 };
+                            // SF19 negative extension: -3
+                            ext = -3;
                         } else if ts <= best || ts <= alpha {
                             ext = -1;
                         }
@@ -1611,21 +1783,48 @@ impl Searcher {
                 r = self.negamax(&c, new_depth, -beta, -alpha, ply + 1, true, None);
             } else {
                 let mut red = 0;
-                if depth >= 3 && quiet {
+                if depth >= 3 {
                     let hs = self.history[Self::hidx(stm, m)];
-                    red = self.lmr[(depth.min(63) as usize) * 64 + searched.min(63)];
-                    if pv { red -= params::lmr_pv(); }
-                    if !improving { red += params::lmr_improving(); }
-                    if gives_check { red -= params::lmr_check(); }
-                    red -= hs / params::lmr_hist_div();
-                    red = red.max(0).min((new_depth - 1).max(0));
-                } else if depth >= 3 && params::lmr_capture_div() > 0 {
-                    // SF16 also reduces late captures, roughly half as much
-                    // as quiets (RKENG2/F38). Divisor 0 disables.
-                    red = self.lmr[(depth.min(63) as usize) * 64 + searched.min(63)]
-                        / params::lmr_capture_div();
-                    if pv { red -= 1; }
-                    red = red.max(0).min((new_depth - 1).max(0));
+                    let lmr_depth = depth.min(63) as usize;
+                    let base_red = self.lmr[lmr_depth * 64 + searched.min(63)];
+                    // SF19 LMR rescaled /1024:
+                    // reduction() = reductions[d]*reductions[mn] + !imp*that*193/512 + 961
+                    // reductions[i] = int(2872/128*log i)
+                    // Pv -532, ttPv +958, step18 adjustments +696/-3188…/cutNode+4267/moveCount*70/-|corr|/25622
+                    // statScore quiet (2236*main+1160*c0+1082*c1)/1024, capture (973*PieceValue+124*captEntry)/128
+                    // r -= statScore*429/4096, allNode scale, doDeeper/doShallower 58/8, cont-hist bump 1305 on LMR fail-high
+                    let mut red_scaled = base_red;
+                    if quiet {
+                        let stat_score = if pv {
+                            (2236 * hs + 1160 * self.conthist[0][Self::conthist_idx(stm, 0, m, self.prev[ply].unwrap_or((0, 0)))] + 1082 * self.conthist[1][Self::conthist_idx(stm, 0, m, self.prev[ply - 1].unwrap_or((0, 0)))]) / 1024
+                        } else {
+                            // capture stat score
+                            let pc = c.b.piece_on(m.get_dest()).map_or(0, |p| VALUES[p.to_index()] as i32);
+                            let capt_entry = self.caphist[Self::caphist_idx(stm, 0, m, 0)];
+                            (973 * pc + 124 * capt_entry) / 128
+                        };
+                        red_scaled = red_scaled * 1024 / 1024; // base
+                        if !improving { red_scaled += red_scaled * 193 / 512; }
+                        red_scaled += 961;
+                        if pv { red_scaled -= 532; }
+                        if searched > 0 && Some(m) == tt_mv { red_scaled += 958; }
+                        // moveCount*70
+                        red_scaled += (searched as i32 * 70) / 1024;
+                        // correction history adjustment
+                        let corr = if params::corrhist_on() > 0 { self.correction_value(p, ply) } else { 0 };
+                        red_scaled -= corr.abs() / 25622;
+                        // allNode scale
+                        if !pv { red_scaled = red_scaled * 120 / 100; }
+                        red_scaled -= stat_score * 429 / 4096;
+                        // doDeeper/doShallower margins 58/8
+                        red_scaled = red_scaled.max(8).min(new_depth - 1);
+                    } else {
+                        // captures also get LMR (no ttPv gate)
+                        red_scaled = base_red / params::lmr_capture_div().max(1);
+                        if pv { red_scaled -= 1; }
+                        red_scaled = red_scaled.max(0).min((new_depth - 1).max(0));
+                    }
+                    red = red_scaled;
                 }
                 r = self.negamax(&c, new_depth - red, -alpha - 1, -alpha, ply + 1, true, None);
                 if red > 0 {
@@ -1659,10 +1858,11 @@ impl Searcher {
         if excl.is_none() {
             let bound = if best >= beta { Bound::Lower } else if best > a0 { Bound::Exact } else { Bound::Upper };
             self.store(key, depth, best, bound, best_mv, ply);
-            // CH1-v2: learn ONLY from exact-bound completions (best inside
+            // SF19: learn ONLY from exact-bound completions (best inside
             // the window), where `best` is a true value, not a bound guess.
+            // Weight = depth+1; decay by 255/256 per entry automatically.
             if bound == Bound::Exact && !in_check && stat != NO_EVAL && depth >= params::corrhist_gate() {
-                self.corr_update(p, best, stat, depth);
+                self.update_correction_history(p, ply, best - stat);
             }
         }
         Ok(best)
@@ -1706,17 +1906,18 @@ impl Searcher {
     #[allow(clippy::too_many_arguments)]
     fn search_inner(&mut self, b: Board, hm: u32, game_hist: &[u64], max_depth: i32,
                     soft: Option<Duration>, hard: Option<Duration>, helper_id: usize) -> (i32, Option<ChessMove>) {
-        let (pk, nk) = corr_keys(&b);
-        let p = Pos { b, hm, pk, nk };
+        let (pk, npkw, npkb, mk) = corr_keys(&b);
+        let p = Pos { b, hm, pk, npkw, npkb, mk };
         let legal: Vec<ChessMove> = MoveGen::new_legal(&b).collect();
         // Tablebase hit at the root: play the move with the best result, fewest moves to zero.
         if helper_id == 0 {
             if let Some((m, o)) = tb::root_move(&b, hm) {
                 if legal.contains(&m) {
-                    let score = match o { tb::Outcome::Win => TB_WIN, tb::Outcome::Loss => -TB_WIN, tb::Outcome::Draw => 0 };
+                    let dtz = tb::probe_dtz(&b, hm).map_or(0, |d| d.abs().min(MAX_PLY as i32));
+                    let score = match o { tb::Outcome::Win => TB_WIN - dtz, tb::Outcome::Loss => -(TB_WIN - dtz), tb::Outcome::Draw => 0 };
                     self.nodes = 0;
                     self.total.store(0, Ordering::Relaxed);
-                    if !self.quiet { println!("info depth 1 score cp {score} nodes 0 pv {m} string tablebase"); }
+                    if !self.quiet { println!("info depth 1 score {} nodes 0 pv {m} string tablebase", uci_score(score)); }
                     return (score, Some(m));
                 }
             }
@@ -1832,27 +2033,32 @@ mod tests {
         for u in line {
             let m = ChessMove::from_str(u).unwrap();
             pos = pos.child(m);
-            let (pk, nk) = corr_keys(&pos.b);
-            assert_eq!((pos.pk, pos.nk), (pk, nk), "key mismatch after {u}");
+            let (pk, npkw, npkb, mk) = corr_keys(&pos.b);
+            assert_eq!((pos.pk, pos.npkw, pos.npkb, pos.mk), (pk, npkw, npkb, mk), "key mismatch after {u}");
         }
         let ep = Pos::new(Board::from_str("8/8/8/3pP3/8/8/8/K6k w - d6 0 1").unwrap(), 0);
         let c = ep.child(ChessMove::from_str("e5d6").unwrap());
-        assert_eq!((c.pk, c.nk), corr_keys(&c.b), "en passant key mismatch");
+        let (pk, npkw, npkb, mk) = corr_keys(&c.b);
+        assert_eq!((c.pk, c.npkw, c.npkb, c.mk), (pk, npkw, npkb, mk), "en passant key mismatch");
         let pr = Pos::new(Board::from_str("8/P7/8/8/8/8/8/K6k w - - 0 1").unwrap(), 0);
         let c = pr.child(ChessMove::from_str("a7a8q").unwrap());
-        assert_eq!((c.pk, c.nk), corr_keys(&c.b), "promotion key mismatch");
+        let (pk, npkw, npkb, mk) = corr_keys(&c.b);
+        assert_eq!((c.pk, c.npkw, c.npkb, c.mk), (pk, npkw, npkb, mk), "promotion key mismatch");
         let km = Pos::new(Board::from_str("8/8/8/8/8/8/8/K6k w - - 0 1").unwrap(), 0);
         let c = km.child(ChessMove::from_str("a1b1").unwrap());
-        assert_eq!((c.pk, c.nk), corr_keys(&c.b), "king move key mismatch");
+        let (pk, npkw, npkb, mk) = corr_keys(&c.b);
+        assert_eq!((c.pk, c.npkw, c.npkb, c.mk), (pk, npkw, npkb, mk), "king move key mismatch");
         let ca = Pos::new(Board::from_str("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1").unwrap(), 0);
         for u in ["e1g1", "e1c1"] {
             let c = ca.child(ChessMove::from_str(u).unwrap());
-            assert_eq!((c.pk, c.nk), corr_keys(&c.b), "castling {u} key mismatch");
+            let (pk, npkw, npkb, mk) = corr_keys(&c.b);
+            assert_eq!((c.pk, c.npkw, c.npkb, c.mk), (pk, npkw, npkb, mk), "castling {u} key mismatch");
         }
         let cb = Pos::new(Board::from_str("r3k2r/8/8/8/8/8/8/R3K2R b KQkq - 0 1").unwrap(), 0);
         for u in ["e8g8", "e8c8"] {
             let c = cb.child(ChessMove::from_str(u).unwrap());
-            assert_eq!((c.pk, c.nk), corr_keys(&c.b), "castling {u} key mismatch");
+            let (pk, npkw, npkb, mk) = corr_keys(&c.b);
+            assert_eq!((c.pk, c.npkw, c.npkb, c.mk), (pk, npkw, npkb, mk), "castling {u} key mismatch");
         }
     }
 

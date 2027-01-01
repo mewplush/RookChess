@@ -129,6 +129,21 @@ pub fn probe_wdl(board: &Board) -> Option<Outcome> {
     r
 }
 
+/// Signed DTZ distance in plies for the side to move (positive = win),
+/// rounded or precise. Used only to render a sane mate distance for
+/// tablebase wins/losses instead of a raw centipawn score.
+pub fn probe_dtz(board: &Board, hm: u32) -> Option<i32> {
+    if !covers(board) { return None; }
+    let tb = TB.read().unwrap().clone()?;
+    let pos = position(board, hm)?;
+    use shakmaty_syzygy::MaybeRounded;
+    match tb.probe_dtz(&pos) {
+        Ok(MaybeRounded::Rounded(d)) => Some(d.0),
+        Ok(MaybeRounded::Precise(d)) => Some(d.0),
+        Err(_) => None,
+    }
+}
+
 /// Best move at the root and what it achieves, honouring the 50-move counter.
 pub fn root_move(board: &Board, hm: u32) -> Option<(ChessMove, Outcome)> {
     if !covers(board) { return None; }

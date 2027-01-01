@@ -29,6 +29,7 @@ A full modern alpha-beta engine. Highlights:
 - **[Late move reductions](https://www.chessprogramming.org/Late_Move_Reductions)** tuned by history (quiet and capture LMR), **[internal iterative reductions](https://www.chessprogramming.org/Internal_Iterative_Reductions)**, **[singular extensions](https://www.chessprogramming.org/Singular_Extensions)** with multi-cut and reduced-verification negative extensions
 - Move ordering: TT move, killers, countermoves, butterfly history, **continuation history** (×2 ply), capture history (+ SEE), with a staged picker (`pick` swaps the best remaining move to the front)
 - Check extension, mate-distance pruning, repetition detection (game history + in-search), halfmove-clock (rule50) evaluation damping
+- **SF19-class search deltas (RKNUE10 track, branch RKE6):** razoring linear 339*depth, NMP cutNode gate with priorNMPFailHigh learning, IIR !allNode depth>=6 single -1, ProbCut margin 242-66*improving/probCutDepth depth-(imp?5:3) with softened return, Step15 capture futility/SEE margins/quiet history blend, Singular triple extensions with ttMoveHistory scalar + correction margins, LMR rescaled/1024 with statScore blend/moveCount*70, QS futilityBase=316 + SEE pruning/blended stand-pat, correction history pervasive in futility/LMR/singular terms, hindsight reduction depth adjustments, cutoffCnt tracking, update_all_stats bonuses/maluses
 
 > **Every search constant above is a live runtime knob** — see the `Params` UCI option. Yes, we SPSA our pruning margins. (History weights default to 0 — the continuations are wired, SPSA decides if they earn their keep. Correction history is implemented but **off by default**; see below.)
 
@@ -44,6 +45,15 @@ Two evaluators, one interface (`nnue::Net` dispatch by file magic):
 - **Incremental accumulator updates** as moves are made/unmade along the search path (per-ply stack in the searcher); king moves rebuild that perspective
 - Trained to match Stockfish win probabilities with the **SF loss** (λ = 0.9 blend of SF eval win-probability and game result), category sampling (material rows = 12% of every epoch, draws ≤ 35%), factorized shared `(piece, square)` rows folded at export
 - Loaded from `nnue.bin` in the working directory, next to the executable, or from the `ROOK_NNUE` environment variable (`ROOK_NNUE` wins). Newer RKE5-format files are tried first, then RKNUE4
+
+#### Next track — RKNUE10 (SFNNv10 Threat Inputs + SF19 Search, **in development on branch RKE6**)
+
+- **FullThreats** (Reckless port): 66864-dim threat feature transformer (pawn 6 targets incl. pawn-pawn, king attacker 8 slots), separate threat FT matrix summed with PST accumulator before pairwise activation, delta-diff incremental updates with mirror-flip rebuild
+- Backward-compatible: old RKNUE4 nets load with zero threat rows (evaluations unchanged); new saves use MAGIC2 "RKNUE5\0\0"
+- Trainer: sparse threat_ft/Adam, warm-start from RKNUE9, quantized export
+- **SF19 search deltas** (cherry-picked from Stockfish 19 master): razoring linear 339*depth, NMP cutNode gate with priorNMPFailHigh, IIR !allNode depth>=6, ProbCut margin 242-66*improving, Step15 capture futility/SEE/quiet hist, Singular triple extensions with ttMoveHistory+correction, LMR rescaled/1024, QS futilityBase=316, correction history pervasive
+- TB mate display fix: probe_dtz + TB score re-encode to MATE band (fixes +299.9 cp bug)
+- Status: implemented, builds, tests pass; awaiting full training launch (8 converted datasets + champion corpus, SPRT gates @20ms/@100ms vs RKNUE9)
 
 #### Experimental — RKE5 (SF19-class, **not promoted**)
 

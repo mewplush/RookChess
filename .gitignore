@@ -31,3 +31,15 @@ __pycache__/
 
 # Stockfish 19 (master) source, reference only (F38/RKENG3 diff)
 /tools/stockfish19_src/
+
+# Reckless source reference (RKNUE10 threats)
+/tools/reckless_src/
+
+# IDE
+/.vscode/
+
+# BIG_DATA.md directive (user trip directive)
+BIG_DATA.md
+
+# Coach/shop attempt (parked, untracked, not compiled)
+src/coach.rs
