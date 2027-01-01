@@ -1,6 +1,6 @@
 # ♜ RookChess ♜
 
-**A UCI chess engine in Rust with a HalfKA NNUE evaluation (and a soft spot for rooks).**
+**A UCI chess engine in Rust with a HalfKA NNUE evaluation (and a soft spot for rooks, we hate being sacrificed).**
 
 [![Lichess: RookChessBot](https://img.shields.io/badge/lichess-RookChessBot-black?logo=lichess)](https://lichess.org/@/RookChessBot) [![Rust](https://img.shields.io/badge/rust-2021-orange?logo=rust)](https://www.rust-lang.org/) [![Engine](https://img.shields.io/badge/engine-RKNUE7-7b2ff2)](#-results) [![GitHub stars](https://img.shields.io/github/stars/mewplush/RookChess?style=flat)](https://github.com/mewplush/RookChess/stargazers)
 
