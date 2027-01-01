@@ -126,6 +126,8 @@ struct Frozen {
     ft: Vec<f32>,
     shared: Vec<f32>,
     ft_bias: Vec<f32>,
+    threat_ft: Vec<f32>,
+    threat_ft_bias: Vec<f32>,
     l1: Vec<f32>,
     psq: Vec<f32>,
     psq_s: Vec<f32>,
@@ -143,6 +145,13 @@ struct Model {
     ft: Vec<f32>,
     shared: Vec<f32>,
     ft_bias: Vec<f32>,
+    /// Threat feature transformer (SFNNv10): THREAT_DIM x H, no shared factor.
+    threat_ft: Vec<f32>,
+    threat_ft_bias: Vec<f32>,
+    m_threat_ft: Vec<f32>,
+    v_threat_ft: Vec<f32>,
+    m_threat_ft_bias: Vec<f32>,
+    v_threat_ft_bias: Vec<f32>,
     l1: Vec<f32>,
     l1_bias: Vec<f32>,
     l2: Vec<f32>,      // OB * L2, bucket-major
@@ -206,6 +215,8 @@ impl Model {
             if k < 5 { psq_s[i] = z(val[k]); } else if k < 10 { psq_s[i] = -z(val[k - 5]); }
         }
         let zeros = |n| vec![0f32; n];
+        let mut threat_ft = vec![0f32; nnue::THREAT_DIM * H];
+        for w in &mut threat_ft { *w = rng.randn() * ft_std; }
         Self {
             factor,
             m_ft: zeros(ft.len()),
@@ -217,6 +228,12 @@ impl Model {
             ft_bias: vec![0.1; H],
             m_ft_bias: zeros(H),
             v_ft_bias: zeros(H),
+            m_threat_ft: zeros(threat_ft.len()),
+            v_threat_ft: zeros(threat_ft.len()),
+            threat_ft_bias: vec![0.0; H],
+            m_threat_ft_bias: zeros(H),
+            v_threat_ft_bias: zeros(H),
+            threat_ft,
             m_l1: zeros(l1.len()),
             v_l1: zeros(l1.len()),
             l1,
@@ -273,7 +290,7 @@ impl Model {
             let sh = self.psq_s[f % FACT];
             for b in 0..OB { psq[f * OB + b] += sh; }
         }
-        nnue::quantize(&folded, &self.ft_bias, &self.l1, &self.l1_bias, &self.l3, &self.l3_bias, &self.l2, &self.l2_bias, &psq)
+        nnue::quantize(&folded, &self.ft_bias, &self.l1, &self.l1_bias, &self.l3, &self.l3_bias, &self.l2, &self.l2_bias, &psq, &self.threat_ft, &self.threat_ft_bias)
     }
 
     fn freeze_old(&mut self, old_half: usize, freeze_head: bool) {
@@ -281,6 +298,8 @@ impl Model {
             ft: self.ft.clone(),
             shared: self.shared.clone(),
             ft_bias: self.ft_bias.clone(),
+            threat_ft: self.threat_ft.clone(),
+            threat_ft_bias: self.threat_ft_bias.clone(),
             l1: self.l1.clone(),
             psq: self.psq.clone(),
             psq_s: self.psq_s.clone(),
@@ -316,6 +335,7 @@ impl Model {
             )
         });
         adam_slice(&mut self.ft_bias, &mut self.m_ft_bias, &mut self.v_ft_bias, &g0.ft_bias, lr, bc1, bc2, wd);
+        adam_slice(&mut self.threat_ft_bias, &mut self.m_threat_ft_bias, &mut self.v_threat_ft_bias, &g0.threat_ft_bias, lr, bc1, bc2, wd);
         adam_slice(&mut self.l1, &mut self.m_l1, &mut self.v_l1, &g0.l1, lr, bc1, bc2, wd);
         adam_slice(&mut self.l1_bias, &mut self.m_l1_bias, &mut self.v_l1_bias, &g0.l1_bias, lr, bc1, bc2, wd);
         adam_slice(&mut self.l2, &mut self.m_l2, &mut self.v_l2, &g0.l2, lr, bc1, bc2, wd);
@@ -366,6 +386,14 @@ impl Model {
             jobs[j % nt].push(Job { kind: 2, off: i * DB, p, m, v });
             j += 1;
         }
+        let mut hit_threat = vec![false; nnue::THREAT_DIM];
+        for g in gs { for &f in &g.threat_touched { hit_threat[f as usize] = true; } }
+        for (i, ((p, m), v)) in self.threat_ft.chunks_mut(RB * H).zip(self.m_threat_ft.chunks_mut(RB * H)).zip(self.v_threat_ft.chunks_mut(RB * H)).enumerate() {
+            if !hit_threat[i * RB..((i + 1) * RB).min(nnue::THREAT_DIM)].iter().any(|&x| x) { continue; }
+            jobs[j % nt].push(Job { kind: 3, off: i * RB * H, p, m, v });
+            j += 1;
+        }
+        let hit_threat = &hit_threat;
         let hit = &hit;
         let fz_ft = self.frozen.as_ref().map(|fz| fz.ft.as_slice());
         let fz_shared = self.frozen.as_ref().map(|fz| fz.shared.as_slice());
@@ -394,6 +422,19 @@ impl Model {
                                     }
                                 }
                             }
+                        } else if kind == 3 {
+                            for r in 0..p.len() / H {
+                                let f = off / H + r;
+                                if !hit_threat[f] { continue; }
+                                tmp.fill(0.0);
+                                for g in gs {
+                                    let src = &g.threat_ft[f * H..f * H + H];
+                                    for k in 0..H { tmp[k] += src[k]; }
+                                }
+                                for x in tmp.iter_mut() { *x *= inv; }
+                                let rr = r * H..r * H + H;
+                                adam_slice(&mut p[rr.clone()], &mut m[rr.clone()], &mut v[rr], &tmp, lr, bc1, bc2, wd);
+                            }
                         } else {
                             let len = p.len();
                             let mut sum = vec![0f32; len];
@@ -417,6 +458,10 @@ impl Model {
                 });
             }
         });
+        if let Some(fz) = &self.frozen {
+            self.threat_ft.copy_from_slice(&fz.threat_ft);
+            self.threat_ft_bias.copy_from_slice(&fz.threat_ft_bias);
+        }
         loss
     }
 }
@@ -444,6 +489,10 @@ struct Grad {
     ft: Vec<f32>,
     mark: Vec<bool>,
     touched: Vec<u32>,
+    threat_ft: Vec<f32>,
+    threat_mark: Vec<bool>,
+    threat_touched: Vec<u32>,
+    threat_ft_bias: Vec<f32>,
     shared: Vec<f32>,
     ft_bias: Vec<f32>,
     l1: Vec<f32>,
@@ -464,6 +513,10 @@ impl Grad {
             ft: vec![0f32; INPUTS * H],
             mark: vec![false; INPUTS],
             touched: Vec::new(),
+            threat_ft: vec![0f32; nnue::THREAT_DIM * H],
+            threat_mark: vec![false; nnue::THREAT_DIM],
+            threat_touched: Vec::new(),
+            threat_ft_bias: vec![0f32; H],
             shared: vec![0f32; FACT * H],
             ft_bias: vec![0f32; H],
             l1: vec![0f32; L1IN * L2],
@@ -485,12 +538,24 @@ impl Grad {
             self.touched.push(f as u32);
         }
     }
+    fn touch_threat(&mut self, f: usize) {
+        if !self.threat_mark[f] {
+            self.threat_mark[f] = true;
+            self.threat_touched.push(f as u32);
+        }
+    }
     fn zero(&mut self) {
         for &f in &self.touched {
             self.ft[f as usize * H..f as usize * H + H].fill(0.0);
             self.mark[f as usize] = false;
         }
         self.touched.clear();
+        for &f in &self.threat_touched {
+            self.threat_ft[f as usize * H..f as usize * H + H].fill(0.0);
+            self.threat_mark[f as usize] = false;
+        }
+        self.threat_touched.clear();
+        self.threat_ft_bias.fill(0.0);
         self.shared.fill(0.0);
         self.ft_bias.fill(0.0);
         self.l1.fill(0.0);
@@ -505,6 +570,7 @@ impl Grad {
         self.n = 0;
     }
     fn add_small(&mut self, o: &Grad) {
+        for (a, b) in self.threat_ft_bias.iter_mut().zip(&o.threat_ft_bias) { *a += *b; }
         for (a, b) in self.ft_bias.iter_mut().zip(&o.ft_bias) { *a += *b; }
         for (a, b) in self.l1.iter_mut().zip(&o.l1) { *a += *b; }
         for (a, b) in self.l1_bias.iter_mut().zip(&o.l1_bias) { *a += *b; }
@@ -515,7 +581,7 @@ impl Grad {
         for (a, b) in self.psq_s.iter_mut().zip(&o.psq_s) { *a += *b; }
     }
     fn scale_small(&mut self, inv: f32) {
-        for v in [&mut self.ft_bias, &mut self.l1, &mut self.l1_bias, &mut self.l2, &mut self.l2_bias, &mut self.l3, &mut self.l3_bias, &mut self.psq_s] {
+        for v in [&mut self.threat_ft_bias, &mut self.ft_bias, &mut self.l1, &mut self.l1_bias, &mut self.l2, &mut self.l2_bias, &mut self.l3, &mut self.l3_bias, &mut self.psq_s] {
             for x in v.iter_mut() { *x *= inv; }
         }
     }
@@ -562,10 +628,24 @@ fn forward(model: &Model, board: &Board) -> Fwd {
     let feat = nnue::features(board);
     let mut acc_w = [0f32; H];
     let mut acc_b = [0f32; H];
+    let mut acc_tw = [0f32; H];
+    let mut acc_tb = [0f32; H];
     acc_w.copy_from_slice(&model.ft_bias);
     acc_b.copy_from_slice(&model.ft_bias);
+    acc_tw.copy_from_slice(&model.threat_ft_bias);
+    acc_tb.copy_from_slice(&model.threat_ft_bias);
     for t in 0..feat.nw as usize { add_row(model, &mut acc_w, feat.white[t] as usize); }
     for t in 0..feat.nb as usize { add_row(model, &mut acc_b, feat.black[t] as usize); }
+    for t in 0..feat.threat.nw as usize {
+        let row = &model.threat_ft[feat.threat.white[t] as usize * H..feat.threat.white[t] as usize * H + H];
+        for k in 0..H { acc_tw[k] += row[k]; }
+    }
+    for t in 0..feat.threat.nb as usize {
+        let row = &model.threat_ft[feat.threat.black[t] as usize * H..feat.threat.black[t] as usize * H + H];
+        for k in 0..H { acc_tb[k] += row[k]; }
+    }
+    // Total accumulators (piece-square + threat) feed the pair activations.
+    for k in 0..H { acc_w[k] += acc_tw[k]; acc_b[k] += acc_tb[k]; }
     let stm_white = board.side_to_move() == Color::White;
     let (us, them) = if stm_white { (&acc_w, &acc_b) } else { (&acc_b, &acc_w) };
 
@@ -682,6 +762,17 @@ pub(crate) fn sf_loss_grad(z: f32, cp_stm: f32, res_stm: f32, lambda: f32) -> (f
     (loss, dl_dqf * dqf * k)
 }
 
+fn splat_threat(g: &mut Grad, idx: &[u16], n: u8, d: &[f32; H]) {
+    if d.iter().all(|x| *x == 0.0) { return; }
+    for k in 0..H { g.threat_ft_bias[k] += d[k]; }
+    for t in 0..n as usize {
+        let f = idx[t] as usize;
+        g.touch_threat(f);
+        let row = &mut g.threat_ft[f * H..f * H + H];
+        for k in 0..H { row[k] += d[k]; }
+    }
+}
+
 fn splat(g: &mut Grad, factor: bool, idx: &[u16], n: u8, d: &[f32; H]) {
     if d.iter().all(|x| *x == 0.0) { return; }
     for k in 0..H { g.ft_bias[k] += d[k]; }
@@ -774,6 +865,8 @@ fn backward(model: &Model, board: &Board, cp: i16, result: f32, lambda: f32, mod
     }
     splat(g, model.factor, &f.feat.white, f.feat.nw, &d_white);
     splat(g, model.factor, &f.feat.black, f.feat.nb, &d_black);
+    splat_threat(g, &f.feat.threat.white, f.feat.threat.nw, &d_white);
+    splat_threat(g, &f.feat.threat.black, f.feat.threat.nb, &d_black);
 }
 
 fn parse_result(s: &str) -> Option<u8> {
@@ -1568,6 +1661,8 @@ pub fn train(args: &[String]) {
         model.psq_s.fill(0.0);
         model.ft = w.ft;
         model.ft_bias = w.ft_bias;
+        model.threat_ft = w.threat_ft;
+        model.threat_ft_bias = w.threat_ft_bias;
         model.l1 = w.l1;
         model.l1_bias = w.l1_bias;
         model.l3 = w.l3;

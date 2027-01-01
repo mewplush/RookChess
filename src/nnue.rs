@@ -20,12 +20,13 @@
 //!
 //! Current architecture (RKNUE9) remains default for backward compatibility.
 
-use chess::{Board, ChessMove, Color, Piece, Square};
+use chess::{Board, ChessMove, Color, File as ChessFile, Piece, Rank, Square};
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use crate::features::threat;
 use crate::rke5::{Acc as Rk5Acc, Network as Rk5Network};
 
 /// Current architecture: RKNUE9 (H=256, L2=32, L3=16, 11 buckets).
@@ -41,6 +42,10 @@ pub const BUCKETS: usize = 32;
 pub const INPUTS: usize = BUCKETS * PS * 64;
 /// Bucket-independent (piece, square) features shared by every king bucket in training.
 pub const FACT: usize = PS * 64;
+/// Threat feature dimensions (SFNNv10 FullThreats, Reckless parameterization)
+pub const THREAT_DIM: usize = 66864;
+/// Max simultaneously active threat features kept per perspective
+pub const THREAT_MAX_ACTIVE: usize = 256;
 pub const QA: i32 = 255;
 pub const QB: i32 = 64;
 pub const L2_SCALE: i32 = 1024;
@@ -49,11 +54,21 @@ pub const PSQ_SCALE: i32 = QB * L2_SCALE;
 pub const CP_CLAMP: i32 = 1500;
 
 const MAGIC: [u8; 8] = *b"RKNUE4\0\0";
+/// RKNUE5: RKNUE4 layout plus threat transformer section after the PSQT.
+const MAGIC2: [u8; 8] = *b"RKNUE5\0\0";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Acc {
     white: [i16; H],
     black: [i16; H],
+    /// Threat accumulators (SFNNv10)
+    threat_white: [i16; H],
+    threat_black: [i16; H],
+    /// Active threat indices per perspective (for incremental diffs)
+    tw: [u16; THREAT_MAX_ACTIVE],
+    tb: [u16; THREAT_MAX_ACTIVE],
+    tnw: u8,
+    tnb: u8,
     /// Per-feature material-style scores (one per output bucket), PSQ_SCALE units.
     psq_w: [i32; OB],
     psq_b: [i32; OB],
@@ -61,7 +76,18 @@ pub struct Acc {
 
 impl Acc {
     pub const Zero_RKE5: Self = unsafe { std::mem::zeroed() };
-    pub const ZERO: Self = Self { white: [0; H], black: [0; H], psq_w: [0; OB], psq_b: [0; OB] };
+    pub const ZERO: Self = Self {
+        white: [0; H],
+        black: [0; H],
+        threat_white: [0; H],
+        threat_black: [0; H],
+        tw: [0; THREAT_MAX_ACTIVE],
+        tb: [0; THREAT_MAX_ACTIVE],
+        tnw: 0,
+        tnb: 0,
+        psq_w: [0; OB],
+        psq_b: [0; OB],
+    };
 }
 
 #[derive(Clone, Copy)]
@@ -70,6 +96,7 @@ pub(crate) struct Feat {
     pub black: [u16; 32],
     pub nw: u8,
     pub nb: u8,
+    pub threat: threat::ThreatFeat,
 }
 
 #[derive(Clone, Copy)]
@@ -113,6 +140,9 @@ fn has_avx2() -> bool {
 pub struct Network {
     ft_bias: [i16; H],
     ft: Box<[i16]>,
+    /// Threat feature transformer (SFNNv10): THREAT_DIM x H
+    threat_ft_bias: [i16; H],
+    threat_ft: Box<[i16]>,
     l1_bias: [i32; L2],
     l1p: Box<[i16]>, // l1 regrouped in input pairs for the AVX2 path
     l1: Box<[i16]>,
@@ -127,6 +157,8 @@ pub struct Network {
 pub(crate) struct Export {
     pub ft_bias: Vec<f32>,
     pub ft: Vec<f32>,
+    pub threat_ft_bias: Vec<f32>,
+    pub threat_ft: Vec<f32>,
     pub l1_bias: Vec<f32>,
     pub l1: Vec<f32>,
     pub l3_bias: Vec<f32>,
@@ -179,10 +211,15 @@ pub(crate) fn feature(k: King, perspective: Color, piece: Piece, color: Color, s
     Some(((k.bucket * PS + idx) << 6) | mapped)
 }
 
+#[inline]
+fn sq_of(idx: u8) -> Square {
+    Square::make_square(Rank::from_index((idx / 8) as usize), ChessFile::from_index((idx % 8) as usize))
+}
+
 pub(crate) fn features(board: &Board) -> Feat {
     let kw = king_info(board, Color::White);
     let kb = king_info(board, Color::Black);
-    let mut f = Feat { white: [0; 32], black: [0; 32], nw: 0, nb: 0 };
+    let mut f = Feat { white: [0; 32], black: [0; 32], nw: 0, nb: 0, threat: threat::ThreatFeat::default() };
     for sqb in *board.combined() {
         let sq = sqb.to_index();
         let pc = board.piece_on(sqb).unwrap();
@@ -200,6 +237,8 @@ pub(crate) fn features(board: &Board) -> Feat {
             }
         }
     }
+    f.threat.nw = threat::compute_threats(board, Color::White, &mut f.threat.white);
+    f.threat.nb = threat::compute_threats(board, Color::Black, &mut f.threat.black);
     f
 }
 
@@ -273,9 +312,11 @@ fn q_i32(x: f32) -> i32 {
 }
 
 /// `l3` is `L2 * L3` ([input][output]), `l2` is `OB * L3` (bucket-major), `psq` is `INPUTS * OB`.
-pub(crate) fn quantize(ft: &[f32], ft_bias: &[f32], l1: &[f32], l1_bias: &[f32], l3: &[f32], l3_bias: &[f32], l2: &[f32], l2_bias: &[f32], psq: &[f32]) -> Network {
+pub(crate) fn quantize(ft: &[f32], ft_bias: &[f32], l1: &[f32], l1_bias: &[f32], l3: &[f32], l3_bias: &[f32], l2: &[f32], l2_bias: &[f32], psq: &[f32], threat_ft: &[f32], threat_ft_bias: &[f32]) -> Network {
     assert_eq!(ft.len(), INPUTS * H);
     assert_eq!(ft_bias.len(), H);
+    assert_eq!(threat_ft.len(), THREAT_DIM * H);
+    assert_eq!(threat_ft_bias.len(), H);
     assert_eq!(l1.len(), L1IN * L2);
     assert_eq!(l1_bias.len(), L2);
     assert_eq!(l3.len(), L2 * L3);
@@ -302,9 +343,15 @@ pub(crate) fn quantize(ft: &[f32], ft_bias: &[f32], l1: &[f32], l1_bias: &[f32],
         l2b[b] = q_i32(l2_bias[b] * QB as f32 * L2_SCALE as f32);
     }
     let psqt: Vec<i32> = psq.iter().map(|w| q_i32(*w * PSQ_SCALE as f32)).collect();
+    let mut threat_ft_q = vec![0i16; threat_ft.len()];
+    for (o, w) in threat_ft_q.iter_mut().zip(threat_ft) { *o = q_i16(*w, QA as f32); }
+    let mut threat_bias = [0i16; H];
+    for i in 0..H { threat_bias[i] = q_i16(threat_ft_bias[i], QA as f32); }
     Network {
         ft_bias: bias,
         ft: ft_q.into_boxed_slice(),
+        threat_ft_bias: threat_bias,
+        threat_ft: threat_ft_q.into_boxed_slice(),
         l1_bias: l1b,
         l1p: interleave_l1(&l1_q),
         l1: l1_q.into_boxed_slice(),
@@ -363,21 +410,74 @@ impl Network {
         }
     }
 
+    /// Add/subtract a threat feature row (SFNNv10). Threat rows have no PSQT.
     #[inline(always)]
-    fn gather(&self, idx: &[u16], n: u8) -> ([i16; H], [i32; OB]) {
+    fn add_threat_feat(&self, acc: &mut [i16; H], feat: usize, sign: i32) {
+        #[cfg(target_arch = "x86_64")]
+        if has_avx2() {
+            unsafe { self.add_threat_feat_avx2(acc, feat, sign) }
+            return;
+        }
+        let w = &self.threat_ft[feat * H..feat * H + H];
+        if sign > 0 {
+            for i in 0..H { acc[i] = acc[i].wrapping_add(w[i]); }
+        } else {
+            for i in 0..H { acc[i] = acc[i].wrapping_sub(w[i]); }
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    unsafe fn add_threat_feat_avx2(&self, acc: &mut [i16; H], feat: usize, sign: i32) {
+        use std::arch::x86_64::*;
+        debug_assert!(H % 16 == 0);
+        let w = &self.threat_ft[feat * H..feat * H + H];
+        if sign > 0 {
+            for i in (0..H).step_by(16) {
+                let a = _mm256_loadu_si256(acc.as_ptr().add(i) as *const __m256i);
+                let b = _mm256_loadu_si256(w.as_ptr().add(i) as *const __m256i);
+                _mm256_storeu_si256(acc.as_mut_ptr().add(i) as *mut __m256i, _mm256_add_epi16(a, b));
+            }
+        } else {
+            for i in (0..H).step_by(16) {
+                let a = _mm256_loadu_si256(acc.as_ptr().add(i) as *const __m256i);
+                let b = _mm256_loadu_si256(w.as_ptr().add(i) as *const __m256i);
+                _mm256_storeu_si256(acc.as_mut_ptr().add(i) as *mut __m256i, _mm256_sub_epi16(a, b));
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn gather(&self, idx: &[u16], n: u8, threat_idx: &[u16], threat_n: u8) -> ([i16; H], [i32; OB], [i16; H]) {
         let mut acc = self.ft_bias;
+        let mut threat_acc = self.threat_ft_bias;
         let mut psq = [0i32; OB];
         for k in 0..n as usize {
             self.add_feat(&mut acc, &mut psq, idx[k] as usize, 1);
         }
-        (acc, psq)
+        for k in 0..threat_n as usize {
+            self.add_threat_feat(&mut threat_acc, threat_idx[k] as usize, 1);
+        }
+        (acc, psq, threat_acc)
+    }
+
+    fn gather_threat(&self, threat_idx: &[u16], threat_n: u8) -> [i16; H] {
+        let mut threat_acc = self.threat_ft_bias;
+        for k in 0..threat_n as usize {
+            self.add_threat_feat(&mut threat_acc, threat_idx[k] as usize, 1);
+        }
+        threat_acc
     }
 
     pub fn refresh(&self, board: &Board) -> Acc {
         let f = features(board);
-        let (white, psq_w) = self.gather(&f.white, f.nw);
-        let (black, psq_b) = self.gather(&f.black, f.nb);
-        Acc { white, black, psq_w, psq_b }
+        let (white, psq_w, threat_white) = self.gather(&f.white, f.nw, &f.threat.white, f.threat.nw);
+        let (black, psq_b, threat_black) = self.gather(&f.black, f.nb, &f.threat.black, f.threat.nb);
+        Acc {
+            white, black, threat_white, threat_black,
+            tw: f.threat.white, tb: f.threat.black, tnw: f.threat.nw, tnb: f.threat.nb,
+            psq_w, psq_b,
+        }
     }
 
     /// Move `mv` was just played from `before` to `after`. A king step rebuilds
@@ -401,14 +501,50 @@ impl Network {
     fn update_impl(&self, prev: &Acc, before: &Board, after: &Board, mv: ChessMove) -> Acc {
         let e = edits(before, mv);
         let src = mv.get_source();
+        let dst = mv.get_dest();
         let mover = before.color_on(src).unwrap();
         let piece = before.piece_on(src).unwrap();
         let mut out = *prev;
+
+        // Squares whose occupancy/piece changed (threat diff candidates).
+        let mut changed: Vec<u8> = vec![src.to_index() as u8, dst.to_index() as u8];
+        if before.piece_on(dst).is_some() {
+            // capture square is dst (already in changed)
+        } else if piece == Piece::Pawn && src.get_file() != dst.get_file() {
+            let cap = src.get_rank().to_index() * 8 + dst.get_file().to_index();
+            changed.push(cap as u8);
+        }
+        if piece == Piece::King {
+            if let Some((rf, rt)) = castle_rook(src, dst) {
+                changed.push(rf);
+                changed.push(rt);
+            }
+        }
+
         for persp in [Color::White, Color::Black] {
-            let (slot, pq) = if persp == Color::White { (&mut out.white, &mut out.psq_w) } else { (&mut out.black, &mut out.psq_b) };
-            if piece == Piece::King && mover == persp {
+            let king_move = piece == Piece::King && mover == persp;
+            let (slot, tslot, pq, tlist, tn) = if persp == Color::White {
+                (&mut out.white, &mut out.threat_white, &mut out.psq_w, &mut out.tw, &mut out.tnw)
+            } else {
+                (&mut out.black, &mut out.threat_black, &mut out.psq_b, &mut out.tb, &mut out.tnb)
+            };
+            if king_move {
                 let f = features(after);
-                (*slot, *pq) = if persp == Color::White { self.gather(&f.white, f.nw) } else { self.gather(&f.black, f.nb) };
+                let (w, pq2, th) = if persp == Color::White {
+                    self.gather(&f.white, f.nw, &f.threat.white, f.threat.nw)
+                } else {
+                    self.gather(&f.black, f.nb, &f.threat.black, f.threat.nb)
+                };
+                *slot = w;
+                *pq = pq2;
+                *tslot = th;
+                if persp == Color::White {
+                    *tlist = f.threat.white;
+                    *tn = f.threat.nw;
+                } else {
+                    *tlist = f.threat.black;
+                    *tn = f.threat.nb;
+                }
             } else {
                 let k = king_info(before, persp);
                 for i in 0..e.ns as usize {
@@ -425,13 +561,116 @@ impl Network {
                 }
             }
         }
+
+        // Threat maintenance for perspectives not already refreshed above.
+        for persp in [Color::White, Color::Black] {
+            if piece == Piece::King && mover == persp {
+                continue;
+            }
+            self.threat_diff(&mut out, before, after, persp, &changed);
+        }
         out
     }
 
+    fn threat_rebuild(&self, tacc: &mut [i16; H], list: &mut [u16; THREAT_MAX_ACTIVE], n: &mut u8, board: &Board, persp: Color) {
+        for k in 0..*n as usize {
+            self.add_threat_feat(tacc, list[k] as usize, -1);
+        }
+        let mut tmp = [0u16; THREAT_MAX_ACTIVE];
+        let cnt = threat::compute_threats(board, persp, &mut tmp);
+        for k in 0..cnt as usize {
+            self.add_threat_feat(tacc, tmp[k] as usize, 1);
+        }
+        list.copy_from_slice(&tmp);
+        *n = cnt;
+    }
+
+    fn threat_diff(&self, out: &mut Acc, before: &Board, after: &Board, persp: Color, changed: &[u8]) {
+        let (tacc, list, tn) = if persp == Color::White {
+            (&mut out.threat_white, &mut out.tw, &mut out.tnw)
+        } else {
+            (&mut out.threat_black, &mut out.tb, &mut out.tnb)
+        };
+        if king_info(before, persp).mirror != king_info(after, persp).mirror {
+            self.threat_rebuild(tacc, list, tn, after, persp);
+            return;
+        }
+
+        // Candidate attacker from-squares: changed squares plus every piece
+        // attacking a changed square on either board.
+        let mut cand: Vec<u8> = changed.to_vec();
+        for board in [before, after] {
+            for &csq in changed {
+                for from in threat::attackers_to(board, sq_of(csq)) {
+                    if !cand.contains(&from) {
+                        cand.push(from);
+                    }
+                }
+            }
+        }
+
+        let mut before_set: Vec<u16> = Vec::new();
+        let mut after_set: Vec<u16> = Vec::new();
+        for &fs in &cand {
+            let sq = sq_of(fs);
+            if let Some(p) = before.piece_on(sq) {
+                let c = before.color_on(sq).unwrap();
+                threat::attacker_threats(before, persp, p, c, sq, &mut before_set);
+            }
+            if let Some(p) = after.piece_on(sq) {
+                let c = after.color_on(sq).unwrap();
+                threat::attacker_threats(after, persp, p, c, sq, &mut after_set);
+            }
+        }
+        before_set.sort_unstable();
+        before_set.dedup();
+        after_set.sort_unstable();
+        after_set.dedup();
+
+        let mut removed: Vec<u16> = Vec::new();
+        let mut added: Vec<u16> = Vec::new();
+        let (mut i, mut j) = (0usize, 0usize);
+        while i < before_set.len() && j < after_set.len() {
+            match before_set[i].cmp(&after_set[j]) {
+                std::cmp::Ordering::Less => { removed.push(before_set[i]); i += 1; }
+                std::cmp::Ordering::Greater => { added.push(after_set[j]); j += 1; }
+                std::cmp::Ordering::Equal => { i += 1; j += 1; }
+            }
+        }
+        removed.extend_from_slice(&before_set[i..]);
+        added.extend_from_slice(&after_set[j..]);
+
+        let retained = list[..*tn as usize].iter().filter(|x| removed.binary_search(x).is_err()).count();
+        if retained + added.len() > THREAT_MAX_ACTIVE {
+            self.threat_rebuild(tacc, list, tn, after, persp);
+            return;
+        }
+        for &idx in &removed {
+            self.add_threat_feat(tacc, idx as usize, -1);
+        }
+        for &idx in &added {
+            self.add_threat_feat(tacc, idx as usize, 1);
+        }
+        let mut new_list = [0u16; THREAT_MAX_ACTIVE];
+        let mut nn = 0usize;
+        for &idx in &list[..*tn as usize] {
+            if removed.binary_search(&idx).is_err() {
+                new_list[nn] = idx;
+                nn += 1;
+            }
+        }
+        for &idx in &added {
+            new_list[nn] = idx;
+            nn += 1;
+        }
+        list.copy_from_slice(&new_list);
+        *tn = nn as u8;
+    }
+
     #[inline(always)]
-    fn accum_l1(&self, sum: &mut [i32; L2], acc: &[i16; H], offset: usize) {
+    fn accum_l1(&self, sum: &mut [i32; L2], acc: &[i16; H], threat_acc: &[i16; H], offset: usize) {
         for k in 0..H / 2 {
-            let x = pair(acc[k], acc[k + H / 2]) as i32;
+            let x = pair(acc[k].wrapping_add(threat_acc[k]), acc[k + H / 2].wrapping_add(threat_acc[k + H / 2])) as i32;
             if x == 0 { continue; }
             let row = &self.l1[(offset + k) * L2..(offset + k + 1) * L2];
             for n in 0..L2 {
@@ -452,17 +691,23 @@ impl Network {
 
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "avx2")]
-    unsafe fn l1_avx2(&self, us: &[i16; H], them: &[i16; H]) -> [i32; L2] {
+    unsafe fn l1_avx2(&self, us: &[i16; H], us_t: &[i16; H], them: &[i16; H], them_t: &[i16; H]) -> [i32; L2] {
         use std::arch::x86_64::*;
         let zero = _mm256_setzero_si256();
         let hi = _mm256_set1_epi16(QA as i16);
         let rnd = _mm256_set1_epi16(127);
         let m = _mm256_set1_epi16(257);
         let mut x = [0i16; L1IN];
-        for (half, src) in [us, them].into_iter().enumerate() {
+        for (half, (src, tsrc)) in [(us, us_t), (them, them_t)].into_iter().enumerate() {
             for c in 0..H / 32 {
-                let a = _mm256_loadu_si256(src.as_ptr().add(c * 16) as *const __m256i);
-                let b = _mm256_loadu_si256(src.as_ptr().add(H / 2 + c * 16) as *const __m256i);
+                let a = _mm256_add_epi16(
+                    _mm256_loadu_si256(src.as_ptr().add(c * 16) as *const __m256i),
+                    _mm256_loadu_si256(tsrc.as_ptr().add(c * 16) as *const __m256i),
+                );
+                let b = _mm256_add_epi16(
+                    _mm256_loadu_si256(src.as_ptr().add(H / 2 + c * 16) as *const __m256i),
+                    _mm256_loadu_si256(tsrc.as_ptr().add(H / 2 + c * 16) as *const __m256i),
+                );
                 let a = _mm256_min_epi16(_mm256_max_epi16(a, zero), hi);
                 let b = _mm256_min_epi16(_mm256_max_epi16(b, zero), hi);
                 let p = _mm256_add_epi16(_mm256_mullo_epi16(a, b), rnd);
@@ -491,8 +736,12 @@ impl Network {
     #[cfg(target_arch = "x86_64")]
     #[target_feature(enable = "avx2")]
     unsafe fn cp_white_avx2(&self, acc: &Acc, stm: Color, bucket: usize) -> i32 {
-        let (us, them) = if stm == Color::White { (&acc.white, &acc.black) } else { (&acc.black, &acc.white) };
-        let sum = self.l1_avx2(us, them);
+        let (us, them, us_t, them_t) = if stm == Color::White {
+            (&acc.white, &acc.black, &acc.threat_white, &acc.threat_black)
+        } else {
+            (&acc.black, &acc.white, &acc.threat_black, &acc.threat_white)
+        };
+        let sum = self.l1_avx2(us, us_t, them, them_t);
         self.finish_l2(sum, stm, bucket, self.psq_diff(acc, stm, bucket))
     }
 
@@ -522,10 +771,14 @@ impl Network {
 
     #[inline(always)]
     fn cp_white_impl(&self, acc: &Acc, stm: Color, bucket: usize) -> i32 {
-        let (us, them) = if stm == Color::White { (&acc.white, &acc.black) } else { (&acc.black, &acc.white) };
+        let (us, them, us_t, them_t) = if stm == Color::White {
+            (&acc.white, &acc.black, &acc.threat_white, &acc.threat_black)
+        } else {
+            (&acc.black, &acc.white, &acc.threat_black, &acc.threat_white)
+        };
         let mut sum = [0i32; L2];
-        self.accum_l1(&mut sum, us, 0);
-        self.accum_l1(&mut sum, them, H / 2);
+        self.accum_l1(&mut sum, us, us_t, 0);
+        self.accum_l1(&mut sum, them, them_t, H / 2);
         self.finish_l2(sum, stm, bucket, self.psq_diff(acc, stm, bucket))
     }
 
@@ -538,6 +791,8 @@ impl Network {
         Export {
             ft_bias: self.ft_bias.iter().map(|&v| v as f32 / qa).collect(),
             ft: self.ft.iter().map(|&v| v as f32 / qa).collect(),
+            threat_ft_bias: self.threat_ft_bias.iter().map(|&v| v as f32 / qa).collect(),
+            threat_ft: self.threat_ft.iter().map(|&v| v as f32 / qa).collect(),
             l1_bias: self.l1_bias.iter().map(|&v| v as f32 / qb).collect(),
             l1: self.l1.iter().map(|&v| v as f32 / qb).collect(),
             l3_bias: self.l3_bias.iter().map(|&v| v as f32 / qb).collect(),
@@ -550,7 +805,7 @@ impl Network {
 
     pub fn save(&self, path: &Path) -> io::Result<()> {
         let mut w = io::BufWriter::new(File::create(path)?);
-        w.write_all(&MAGIC)?;
+        w.write_all(&MAGIC2)?;
         for v in [INPUTS as u32, H as u32, L2 as u32, OB as u32, QA as u32, QB as u32, L2_SCALE as u32, L3 as u32] {
             w.write_all(&v.to_le_bytes())?;
         }
@@ -563,6 +818,8 @@ impl Network {
         for v in self.l2_bias { w.write_all(&v.to_le_bytes())?; }
         for row in self.l2 { for v in row { w.write_all(&v.to_le_bytes())?; } }
         for v in self.psqt.iter() { w.write_all(&v.to_le_bytes())?; }
+        for v in self.threat_ft_bias { w.write_all(&v.to_le_bytes())?; }
+        for v in self.threat_ft.iter() { w.write_all(&v.to_le_bytes())?; }
         w.flush()
     }
 
@@ -570,7 +827,13 @@ impl Network {
         let mut r = io::BufReader::new(File::open(path).map_err(|e| e.to_string())?);
         let mut magic = [0u8; 8];
         r.read_exact(&mut magic).map_err(|e| e.to_string())?;
-        if magic != MAGIC { return Err("unrecognised nnue file".into()); }
+        let has_threat = if magic == MAGIC {
+            false
+        } else if magic == MAGIC2 {
+            true
+        } else {
+            return Err("unrecognised nnue file".into());
+        };
         let mut hdr = [0u32; 8];
         for v in &mut hdr {
             let mut b = [0u8; 4];
@@ -594,7 +857,16 @@ impl Network {
         for row in &mut l2 { *row = read_i32s::<L3>(&mut r)?; }
         let mut psqt = vec![0i32; INPUTS * OB];
         for v in &mut psqt { *v = read_i32(&mut r)?; }
-        Ok(Network { ft_bias, ft, l1_bias, l1p: interleave_l1(&l1), l1, l3_bias, l3, l2_bias, l2, psqt: psqt.into_boxed_slice() })
+        // Threat section (RKNUE5 only; RKNUE4 nets load with zero threat rows,
+        // which leaves their evaluations unchanged).
+        let (threat_ft_bias, threat_ft) = if has_threat {
+            let b = read_i16s::<H>(&mut r)?;
+            let f = read_i16_vec(&mut r, THREAT_DIM * H)?.into_boxed_slice();
+            (b, f)
+        } else {
+            ([0i16; H], vec![0i16; THREAT_DIM * H].into_boxed_slice())
+        };
+        Ok(Network { ft_bias, ft, threat_ft_bias, threat_ft, l1_bias, l1p: interleave_l1(&l1), l1, l3_bias, l3, l2_bias, l2, psqt: psqt.into_boxed_slice() })
     }
 }
 
@@ -717,7 +989,28 @@ mod tests {
 
     fn assert_acc(got: &Acc, exp: &Acc, what: &str) {
         assert!(got.psq_w == exp.psq_w && got.psq_b == exp.psq_b, "{what}: psqt update differs from refresh");
-        for (name, g, e) in [("white", &got.white, &exp.white), ("black", &got.black, &exp.black)] {
+        if got.tnw != exp.tnw || got.tnb != exp.tnb {
+            let gs: std::collections::HashSet<u16> = got.tw[..got.tnw as usize].iter().copied().collect();
+            let es: std::collections::HashSet<u16> = exp.tw[..exp.tnw as usize].iter().copied().collect();
+            let gsb: std::collections::HashSet<u16> = got.tb[..got.tnb as usize].iter().copied().collect();
+            let esb: std::collections::HashSet<u16> = exp.tb[..exp.tnb as usize].iter().copied().collect();
+            eprintln!("THREAT DIFF {what}: white got-only={:?} exp-only={:?} | black got-only={:?} exp-only={:?}",
+                gs.difference(&es).collect::<Vec<_>>(), es.difference(&gs).collect::<Vec<_>>(),
+                gsb.difference(&esb).collect::<Vec<_>>(), esb.difference(&gsb).collect::<Vec<_>>());
+        }
+        assert_eq!(got.tnw, exp.tnw, "{what}: threat white count");
+        assert_eq!(got.tnb, exp.tnb, "{what}: threat black count");
+        let mut gw: Vec<u16> = got.tw[..got.tnw as usize].to_vec();
+        let mut ew: Vec<u16> = exp.tw[..exp.tnw as usize].to_vec();
+        gw.sort_unstable();
+        ew.sort_unstable();
+        assert_eq!(gw, ew, "{what}: threat white list");
+        let mut gb: Vec<u16> = got.tb[..got.tnb as usize].to_vec();
+        let mut eb: Vec<u16> = exp.tb[..exp.tnb as usize].to_vec();
+        gb.sort_unstable();
+        eb.sort_unstable();
+        assert_eq!(gb, eb, "{what}: threat black list");
+        for (name, g, e) in [("white", &got.white, &exp.white), ("black", &got.black, &exp.black), ("threat_white", &got.threat_white, &exp.threat_white), ("threat_black", &got.threat_black, &exp.threat_black)] {
             for i in 0..H {
                 if g[i] != e[i] {
                     panic!("{what}: {name} accumulator [{i}] update {} refresh {}", g[i], e[i]);
@@ -738,6 +1031,8 @@ mod tests {
         Network {
             ft_bias: bias,
             ft: ft.into_boxed_slice(),
+            threat_ft_bias: [1; H],
+            threat_ft: (0..THREAT_DIM * H).map(|i| ((i * 7) % 13) as i16 - 6).collect::<Vec<_>>().into_boxed_slice(),
             l1_bias: [0; L2],
             l1p: vec![0i16; L1IN * L2].into_boxed_slice(),
             l1: vec![0i16; L1IN * L2].into_boxed_slice(),
@@ -816,7 +1111,9 @@ mod tests {
         let board = Board::default();
         let bk = out_bucket(&board);
         assert_eq!(bk, OB - 1, "32 pieces use the last output set");
-        let zero = quantize(&ft, &ft_bias, &l1, &l1_bias, &l3, &l3b, &l2, &[0.0; OB], &psq);
+        let threat_ft = vec![0f32; THREAT_DIM * H];
+        let threat_bias = vec![0f32; H];
+        let zero = quantize(&ft, &ft_bias, &l1, &l1_bias, &l3, &l3b, &l2, &[0.0; OB], &psq, &threat_ft, &threat_bias);
         assert_eq!(zero.cp_white(&zero.refresh(&board), Color::White, bk), 0);
 
         // Only the active bucket's bias counts.
@@ -824,7 +1121,7 @@ mod tests {
         let mut biases = [0.0f32; OB];
         biases[bk] = z100;
         biases[0] = 5.0;
-        let net = quantize(&ft, &ft_bias, &l1, &l1_bias, &l3, &l3b, &l2, &biases, &psq);
+        let net = quantize(&ft, &ft_bias, &l1, &l1_bias, &l3, &l3b, &l2, &biases, &psq, &threat_ft, &threat_bias);
         let acc = net.refresh(&board);
         let cp = net.cp_white(&acc, Color::White, bk);
         assert!((cp - 100).abs() <= 1, "output bias should be +100cp, got {cp}");
@@ -840,7 +1137,7 @@ mod tests {
         w3[0] = 1.0;
         let mut w2 = l2.clone();
         w2[bk * L3] = 1.0;
-        let chain = quantize(&ft, &bias, &w1, &l1_bias, &w3, &l3b, &w2, &[0.0; OB], &psq);
+        let chain = quantize(&ft, &bias, &w1, &l1_bias, &w3, &l3b, &w2, &[0.0; OB], &psq, &threat_ft, &threat_bias);
         let got = chain.cp_white(&chain.refresh(&board), Color::White, bk);
         assert!((got - 87).abs() <= 1, "hidden chain off by more than 1cp ({got})");
     }

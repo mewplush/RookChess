@@ -1,5 +1,6 @@
 mod book;
 mod eval;
+mod features;
 mod nnue;
 mod rke5;
 mod search;
